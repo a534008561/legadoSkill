@@ -7,7 +7,7 @@ aliases: [探测误杀, API强制Authorization, 可达性探测, pixiv直连, �
 
 # 方法：API强制Authorization后探测误杀网络路径的鉴别与修复
 
-> 蓝本：🌈pixiv小说 261130 修复（App 内 v4e → v5）。
+> 蓝本：🌈pixiv小说 261130 修复（App 内 v4e → v5.3）。
 > 症状：书源「直连」失效——任何搜索/详情/目录/正文都报「⛔ pixiv API 不可达」，但 check_source 却通过、反代也活着。
 > 根因：**不是网络路径失效，是探测逻辑误杀**。
 
@@ -32,7 +32,7 @@ aliases: [探测误杀, API强制Authorization, 可达性探测, pixiv直连, �
 
 **判据**：B 400 + C 200 + D 超时 ⇒ 根因=「API 强制 Authorization + 探测无 token」双重叠加，不是网络失效。
 
-## ★ 修复要点（v4 → v5）
+## ★ 修复要点（v4 → v5 → v5.3 回退）
 
 ### 1. 探测 URL 必须换成「无需登录也能 200」的公开端点
 
@@ -49,21 +49,18 @@ let pu = 'https://app-api.pixiv.net/v1/novel/ranking?filter=for_android&mode=day
 
 若探测端点仍需 token，探测请求必须复用 `gethd()` 生成的完整头（含 `authorization`），不能只带 UA。否则探测结果与真实请求结果系统性不一致。
 
-### 3. 图片通道改别名域直连优先
+### 3. 图片通道：别名域直连在 Glide 显示路径上实测不生效（v5.1 → v5.3 回退）
 
-```js
-// gethdi 新逻辑（261130）
-let alias = ['b.pximg.net','d.pximg.net','imgaz.pximg.net','source.pximg.net'];
-// 先测别名域（系统DNS干净，Glide也认），缓存到 source.get('imgalias')
-// 失败再回退公共反代池 i.pixiv.re / pximg.jackli.dev / pximg.hakurei.cc
-// 最后兜底尾点+dnsIp（261130实测已失效，保留作最后手段）
-```
+**v5.1 尝试**：gethdi 改写域名到别名域 `b/d/imgaz/source.pximg.net`（系统 DNS 干净，OkHttp 拉图 200），并剥离压缩参数 `c/240x480_80` → `c/240x480`（403→200 且更清晰）。
+**v5.1 实测结果**：OkHttp 拉图 200，但 **Glide 显示路径上不生效**（用户实测封面仍不显示）。
+**根因**：Glide 走独立网络栈/DNS，与 OkHttp 不同；别名域对 Glide 的独立 DNS 也不通，或 Glide 的 URL 消费方式与 gethdi 返回值不兼容。
+**v5.3 回退**：完全恢复 v4e 图片通道原始行为——gethdi 不剥离压缩参数，直接改写到公共图床池 `i.pixiv.re` / `pximg.jackli.dev` / `pximg.hakurei.cc`（实测 Glide 可显示）。
 
-**优势**：别名域直连延迟 1~4s（vs 公共图床 2.5~3.1s），且不依赖第三方反代可用性；Glide 走系统 DNS 直接解析，无需 dnsIp。
+**铁律**：**OkHttp 能拉图 ≠ Glide 能显示**。Glide 是独立网络栈，对别名域的 DNS 解析/连接行为与 OkHttp 可能不同。宣称图片通道修复必须基于**用户真机实测显示**，不能只看 OkHttp 拉图 200。
 
-### 4. 登录面板 imgtest 纳入别名域测速
+### 4. 登录面板 imgtest 回退到只测公共图床池
 
-`loginUrl` 里 `imgtest()` 的测速池从 `[i.pixiv.re,pximg.jackli.dev,pximg.hakurei.cc]` 扩到 `[b,d,imgaz,source.pximg.net, i.pixiv.re,...]`，选中别名域时写 `source.put('imgalias',host)` 而非 `pimg`，与 gethdi 的读取键对齐。
+`loginUrl` 里 `imgtest()` 的测速池从 v4e 的 `[i.pixiv.re,pximg.jackli.dev,pximg.hakurei.cc]` 保持（v5.1 扩到别名域但 v5.3 回退），选中写 `pimg` 键（与 v4e gethdi 读取对齐）。
 
 ## ★ 通用铁律（跨书源）
 
@@ -71,13 +68,14 @@ let alias = ['b.pximg.net','d.pximg.net','imgaz.pximg.net','source.pximg.net'];
 2. **check_source 通过 ≠ 直连可用**：check_source 走的是「当前配置好的路径」（如反代），不验证「免代理直连」是否可行。宣称直连可用必须实测 OkHttp/WebView/JSSE 三栈对目标域的连通性。
 3. **服务端策略收紧会改变可达性结论**：pixiv 从「部分端点可匿名」变为「全部强制 Authorization」，这类变化会使旧探测逻辑失效。探测 URL 选型要随服务端策略演进。
 4. **DNS 污染与 SNI RST 是两套独立机制**：`face:b00c` 黑洞是 DNS 污染（超时），SNI RST 是 TLS 层（握手即断）。`dnsIp` 钉 IP 对 DNS 污染有效但对 SNI RST 无效；Cronet(QUIC) 可绕 SNI RST 但受 dnsIp 互斥限制。
-5. **别名域是图片通道的最优解**：主域被封但同 CDN 的别名域未封时，优先用别名域直连（系统 DNS 干净、无需 dnsIp、Glide 兼容），公共反代池作兜底。
+5. **Glide 是独立网络栈**：OkHttp 能拉图 ≠ Glide 能显示。图片通道修复必须以**用户真机实测显示**为准，不能只看 OkHttp 拉图 200。
+6. **别名域直连在 Glide 上不生效时回退公共图床池**：公共图床池（i.pixiv.re 等）是 v4e 实测能显示的方案，别名域直连失败后应回退而非继续尝试。
 
 ## ★ 验证清单（交付前必跑）
 
 - [ ] 真机 eval_js 实测三组对照（A/B/C/D/E）
 - [ ] check_source 1/1 通过
-- [ ] gethdi 改写到别名域后实际拉图 200
+- [ ] gethdi 改写后**用户真机实测封面显示**（不能只看 OkHttp 拉图 200）
 - [ ] gethd 带 token 经反代拉 ranking 200 且含 novels
 - [ ] jsLib/loginUrl 顶层 const/let 计数 = 0（双版本兼容）
 - [ ] LAN 落库后回读字节级 diff = 0
@@ -87,4 +85,4 @@ let alias = ['b.pximg.net','d.pximg.net','imgaz.pximg.net','source.pximg.net'];
 - [[方法-GFW-SNI封锁鉴别与绕过边界]]：SNI RST 鉴别、无 SNI 技术、Cronet 三条上游缺陷
 - [[方法-云反代破封锁-Netlify实战]]：Netlify 反代部署、pxrelay 配置
 - [[legado-rule-mechanism-gotchas]]：gethd 探测与真实请求的分离原则
-- 成品：examples/pixiv小说_v5_直连修复.json
+- 成品：examples/pixiv小说_v5_直连修复.json（v5.3 完全回退 v4e 图片通道）
