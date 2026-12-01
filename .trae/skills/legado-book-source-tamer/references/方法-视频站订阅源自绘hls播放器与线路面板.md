@@ -21,7 +21,11 @@
 `ReadRssActivity` 用 `clHtml(content, style)` 处理正文：
 - `hasPreloadJs=false` 时**原样返回**我们的 HTML；
 - 会找第一个 `</style>` 插入 `source.style`（留空即不动）；
-- 不要依赖 `preloadJs`：`hasPreloadJs=false` 时 `window.java/source` 不会被注入，页面里一律用原生 `XMLHttpRequest`。
+- `preloadJs` 是**可选但强烈推荐**：为空时 `window.java/source/cache` 不会被注入（页面只能用原生 `XMLHttpRequest`，跨域会被 CORS 挡）；
+  非空时 `clHtml` 会往 `<head>` 插 `JS_URL`，由 `shouldInterceptRequest` 返回 `JS_INJECTION + preloadJs`。
+- ★261201 补正：注入后页面里 **不要写 `window.java = java`**——部分 WebView 上 `java` 在 window 原型链上有不可写的影子属性，赋值会**静默失败**
+  （`'java' in window === true` 但 `typeof java === 'undefined'`）。正解：preloadJs 写 `window.__SJ_JAVA = java; window.__SJ_SRC = source;`，
+  页面里 `var J = window.__SJ_JAVA || (typeof java!=='undefined'?java:null)`。详见 `方法-Cloudflare托管站订阅源与type=0铁律.md`。
 
 ## 2. ★ruleDescription 非空会“劫持”正文（视频源必踩）
 
