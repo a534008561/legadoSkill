@@ -353,3 +353,52 @@ var link = BB.botlink || BB.ideoolink;           // → //streamtape.com/get_vid
 
 页面里用 `localStorage` 存一份 `sj_bad` 服务器名数组：广告线/解析失败线 `markBad(name)`，
 成功播放时 `unmarkBad(name)`；`order()` 里把 BAD 里的线路排到最后。这样用户第二次打开就直奔能用的那条。
+
+---
+
+## 13. 登录面板「点了完全没反应」的排查顺序（261201 实锤）
+
+### 13.1 先用「纯 URL 动作」做二分（最有效）
+
+`handleButtonClick` 的第一段是：
+
+```kotlin
+if (action.isAbsUrl()) { context?.openUrl(action!!) }   // ← 在 loginUrl 判空之前
+else if (action != null) { val loginJS = loginUrl ?: return@launch; ... }
+```
+
+所以给按钮配一个 `"action": "https://site/"` 就能**完全绕过 JS**。
+实测结果只有两种，直接定位：
+
+| URL 按钮 | JS 按钮 | 结论 |
+|---|---|---|
+| 能打开 | 无反应 | 点击链路正常，问题在 JS（loginUrl 为空 / 脚本抛错 / 上下文被取消） |
+| 也不动 | 也不动 | 面板本身没接上点击（换入口，别在脚本上耗） |
+
+### 13.2 `loginUrl` 必须非空（源码级）
+
+LT / E 的 `handleButtonClick` 都是 `val loginJS = loginUrl ?: return@launch` —— **loginUrl 空 ⇒ 静默 return**，连日志都没有。
+`loginUrl = source.getLoginJs()`，而 `getLoginJs()` 对全空字符串返回 null。面板上空着 `loginUrl` 只写 `loginUi` 是**不会工作**的。
+
+### 13.3 JS 动作的写法纪律
+
+- 第一句先 Toast（`java.toast(...)`），用来证明「动作真的跑到了」；异常被 `runCatching` 吞掉只在日志里，用户侧看不到。
+- 打开浏览器优先 `java.startBrowser(url, title)`（**非阻塞**，直接起 Activity，窗口会一直留着）；
+  `java.startBrowserAwait` 会在 JS 里阻塞到用户返回（可能几十秒），**有触发 Rhino 脚本超时/取消的风险**。
+- 兼容性：`java.longToast` / `java.startBrowser` 属于较新 API，老版本/某些分支可能没有；
+  面板脚本里要么包 `try{}catch{}` 并提供 `java.toast` / `java.startBrowserAwait` 兜底，要么直接用老 API。
+- 动作串建议写成 IIFE + 分级提示，例如：
+  ```js
+  (function(){function T(m){try{java.toast(m)}catch(e){}}
+    T('① 收到点击，正在打开验证页…');
+    try{ java.startBrowser('https://site/','验证'); T('② 已请求打开浏览器'); }
+    catch(e){ T('打开失败：'+e); }
+  })()
+  ```
+  这样能看到卡在第几步，而不是「全黑」。
+
+### 13.4 共享 JS 上下文可能被「超时取消」
+
+同一个源的 JS 共用一个 Rhino 作用域；一旦某次调用长时间阻塞被判超时取消，之后该源的 `java.*`（内部会 `rhinoContextOrNull.ensureActive()`）
+会**持续抛 CancellationException**，表现仍是「所有 JS 按钮无反应、无提示」。
+⇒ 排查时先**强行停止 App 进程再重开**，再看按钮是否恢复；恢复即说明是上下文被污染，不是脚本写错。
