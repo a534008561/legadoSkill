@@ -395,6 +395,7 @@ result = extract_content(html, '.book-title')
 - [references/方法-登录检查JS.md](references/方法-登录检查JS.md)
 - [references/方法-JS扩展类.md](references/方法-JS扩展类.md)
 - [references/方法-加密解密.md](references/方法-加密解密.md)
+- [references/方法-字体反爬类JSON接口站书源制作方法论.md](references/方法-字体反爬类JSON接口站书源制作方法论.md) — ★**aaawz v7 实战总纲**：纯SPA+JSON接口+字体反爬站点的完整流水线。接口盘点表→编码矩阵（`N4Ig`=LZ-String不是brotli）→字体C/D形态判定实验（连取两份字体、各自还原验证 gid 序是否稳定）→规则职责分层（jsLib 禁调 java）→性能（`java.strToBytes(latin,'windows-1252')` 4ms vs JS 循环 6.6s）→容错自愈（旧tocUrl补`format=g2`重取、`x-content-guard`占位包、目录规则绝不抛异常）→体检（check_source不够、临时源对照实验）→12条反模式→30分钟新站接入路径
 - [references/方法-笔趣阁家族多域名同库站书源制作.md](references/方法-笔趣阁家族多域名同库站书源制作.md) — 261030 shoujixs.net 实战：笔趣阁家族多域名同库站识别（GBK PC站不可混用）+ss_search_delay Cookie 120s限频破解（清Cookie立即恢复/concurrentRate 1,120000）+三模板统一规则（og meta/锚点切割h2~p/正文三容器+reader_js.php Ajax兜底）+无发布页面板模板（预置线路+ajaxAll测速+自定义网址）+发现页三板块；通用坑：ruleSearch.lastChapter字段名（latestChapter被GSON静默丢弃）、@js: URL选项JSON必须嵌入返回串、App jsoup展开非法嵌套p>p（Python预演与App实测DOM不同）、java.post三参签名、debug_source key=章节URL只走详情目录、check_source限频误报、长JSON走LAN投递
 - [references/方法-米游社签到定时任务拆解.md](references/方法-米游社签到定时任务拆解.md) — 定时任务三作用域架构+loginUi按钮action调试+java.show缺失兜底；成品 JSON 见 [examples/米游社每日签到_定时任务_v9g.json](examples/米游社每日签到_定时任务_v9g.json)
 - [references/方法-发布页线路轮换与登录界面测速选线.md](references/方法-发布页线路轮换与登录界面测速选线.md) — 域名轮换站通用方案：发布页抓取/线路解析过滤/timeout测速选优/TTL缓存/入口注入五层流水线+登录UI测速按钮组+参数注入法绕jsLib作用域+bookUrl相对化自愈
