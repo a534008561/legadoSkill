@@ -277,3 +277,5 @@ button 🔄 刷新面板  HG_refresh()   // java.reLoginView(true)
 3. LT WS 列表+正文全绿，E WS 列表绿
 4. 播放器页：qjs 静态语法 + DOM 桩模拟（集数按钮、每集 URL、切换）
 5. 真机点按（面板/播放/全屏）留给用户确认
+
+- **延伸（261202）**：hls.js 默认走 WebView 网络；若 CDN 对 WebView RST 而 Legado OkHttp 可通，给 `Hls` 传自定义 `loader / pLoader / fLoader`：manifest 用 `java.ajax` 取文本，key/分片用 run 桥 `AnalyzeUrl.getByteArray()` + Base64 回传，见 `方法-WebView经run桥取二进制与hls.js自定义Loader.md`。
