@@ -1,0 +1,179 @@
+# 方法 · 第三方播放器线路解析 + base64 整页模板（51sxsx 订阅源实战）
+
+> 适用：视频聚合站把播放器套在第三方域名（如 `dr.drplayer.life/players/pXXX/...`），
+> 站点自己的 `preview` 接口只覆盖部分大类；需要「官方线路 + 第三方多线路」一起做线路切换。
+> 同时解决：整页播放器 HTML 很长、引号/反斜杠在 Rhino + JSON 里极难维护的问题。
+> 成品：`examples/51sxsx_51.51s4.shop_订阅源.json`
+
+---
+
+## 1. 站点结构（51sxsx 蓝本）
+
+- 发布页 `https://51sxsx.com/`：`ul.links a` 给出 3 条线路 `51.51s4/5/6.shop`。
+- 内容站：`/index.php/live/lists?aid=<大类>&t=<子类>&page=N`
+- 播放页：`/index.php/live/play?aid=<aid>&ids=<id>&t=<t>`，页内：
+  - `div.live-player-wrap iframe` → 第三方播放器（多数大类）
+  - `a.live-eps-item[data-url]` → 剧集直链（AI剧）
+  - `ul.live-rel-grid > li` → 相关推荐
+  - `MacPlayer.PlayUrl = "..."` → 部分大类的直链 m3u8
+- 预览接口：`/index.php/live/preview?aid=&ids=` → `{code:1,url}` 或 `{code:0,msg}`
+  - 实测支持 aid=3/4/5/6；7/8/9 返回“该资源不支持预览”；10 暂无预览。
+- 同源 HLS 代理：`/index.php/live/hlsp?u=<base64url>`，会把 m3u8 及子播放列表重写成同源 hlsp 链。
+  - 对 drapi / 73cdn / jiuse3 有效；对 `t27.cdn2020.com` 返回 0 字节（该 CDN 本身有 ACAO:*，直连即可）；
+  - 对 `vod.djqiepian.app` 返回 403（上游也拿不到）。
+
+## 2. 播放页 HTML 不要拼字符串，用 base64 模板
+
+**问题**：播放器 HTML 约 18KB，含大量 `"`、`'`、`</script>`、`{{`；直接写进 ruleContent 的 JS 字符串，
+JSON 转义 + Rhino 解析 + E 版对反斜杠敏感，几乎不可维护。
+
+**正解**：
+
+1. 把整页 HTML 放在独立文件 `template.html`，数据位置写占位符 `__SX_DATA__`；
+2. 构建时 `base64` 后放进 jsLib：
+   ```js
+   var SX_TPL = "PCFET0NU...";
+   function SX_tpl() { return SX_TPL; }
+   ```
+3. `ruleContent` 里解码并替换：
+   ```js
+   var tpl = String(java.base64Decode(SX_tpl()));
+   return tpl.split('__SX_DATA__').join(js);
+   ```
+4. 注入数据前替换 `</`，防止提前闭合 `<script>`：
+   ```js
+   js = js.split('</').join('<' + String.fromCharCode(92) + '/');
+   ```
+
+要点：
+- **jsLib 函数里没有 `java`**（共享作用域），所以 `base64Decode` 必须写在规则 JS 里，jsLib 只提供 base64 字符串。
+- 模板里**不要出现任何字面反斜杠**：正则改 `new RegExp`，反斜杠用 `String.fromCharCode(92)`，
+  否则 E 版 Rhino 三层转义容易炸。
+- 模板脚本单独用 esprima `parseScript` 校验（构建脚本里做门禁）。
+
+## 3. 第三方播放器线路：页面 → API → `var SRC`
+
+第三方播放器列表（实测）：
+
+| 路径 | API |
+|---|---|
+| `/players/p123av/`、`/p18av/`、`/pmissav/`、`/p91/` | `<dir>.php?rul=<RUL>&action=play` |
+| `/players/phsck/`、`/pfcw/` | `<dir>.php?action=lines&id=<VID>` |
+| `/players/p4hu/` | 纯 iframe 壳，无 API（用 preview） |
+
+解析步骤（全部在播放页运行期做，**不要**把签名 URL 写进缓存）：
+
+1. 从 `ruleContent` 注入 `D.iframe`（第三方播放器 URL）。
+2. `var page = String(J.ajax(D.iframe))`（`J = window.__SJ_JAVA`，preloadJs 桥，不受 CORS 限制）。
+3. 从 page 提取：
+   - `var RUL = "..."`（用 `between`）
+   - `var VID = ...;`
+4. 由 `D.iframe` 截到 `.php` 得到 `base`。
+5. 选择 API：
+   ```
+   if (page.indexOf('action=play') >= 0 && rul)  api = base + '?rul=' + enc(rul) + '&action=play';
+   else if (page.indexOf('action=lines') >= 0 && vid) api = base + '?action=lines&id=' + enc(vid);
+   ```
+6. `JSON.parse(String(J.ajax(api)))` → `lines[]`。
+7. 每条 `line.src`：相对路径补 `https://dr.drplayer.life`；`J.ajax(full)` 取线路页；
+   提取 `var SRC = "..."`，把 `\/` 还原为 `/`，得到 m3u8。
+8. 只保留最多 4 条，避免串行 `J.ajax` 把 WebView 卡太久；结果写 `sessionStorage`，TTL 20 分钟
+   （签名 m3u8 约 2 小时过期，不能永久缓存）。
+
+## 4. 线路候选：直连 + 同源代理双候选
+
+```js
+function candsFor(u){
+  var a=[u];
+  var p='/index.php/live/hlsp?u='+b64u(u);
+  if (p!==u && u.indexOf('djqiepian')<0) a.push(p);
+  return a;
+}
+```
+
+- `hls.js` 的 XHR 受 CORS 限制；drapi 的 m3u8 **没有 ACAO**，必须走 hlsp；
+- jiuse3 / cdn2020 有 `ACAO:*`，直连即可；
+- 73cdn 直连与 hlsp 都行；
+- 出错时先换候选，再换线路；全部失败才显示“播放失败 + 打开站点播放页”。
+
+`b64u` 写法（浏览器）：
+```js
+var b=btoa(unescape(encodeURIComponent(u)));
+b=b.split('+').join('-').split('/').join('_');
+while(b.charAt(b.length-1)==='=') b=b.substring(0,b.length-1);
+```
+不要用 `java.base64Encode(...).replace(...)`：`java.base64Encode` 返回 Java String，
+对 Java String 调 `.replace(RegExp, ...)` 会触发 `java.lang.String.replace` 重载歧义。
+先 `String(...)` 再用 `split/join`。
+
+## 5. `@js sortUrl` 的 ACache：切大类后分类不跟变
+
+`RssSourceExtensions.sortUrls()` 对 `@js`/`<js>` 的 sortUrl 结果做
+`ACache("rssSortUrl").put(md5(sourceUrl + sortUrl))`。**key 只看配置文本**，与运行期变量无关。
+
+⇒ 登录面板切 `sx_st` 后，分类栏仍是旧大类的分类，直到：
+1. 菜单「刷新分类」（`clearSortCache` + `upFragments`），或
+2. 重新保存书源 / 清数据。
+
+可行的产品化做法（用户已接受）：
+- sortUrl 仍用 `@js`，按 `source.get('sx_st')` 返回该大类分类（分类表静态嵌在 jsLib）；
+- 登录面板的大类按钮只 `source.put('sx_st', aid)` + Toast 指引；
+- 额外提供「📂 当前大类分类」按钮，`java.open('sort', JSON.stringify({名称:URL...}), 标题, source.getKey())`，
+  直接把新大类的子分类列表打开（绕过 ACache，`RssSortActivity` 会优先使用传入的 JSON）；
+- **不要**自动弹 `java.open`（用户明确不喜欢“直接弹出”），只在用户点按钮时打开。
+
+## 6. 线路（域名）切换要同时改列表/下一页/文章链接/图片
+
+- sortUrl 条目里写模板，不要写死 host：
+  ```
+  🎬 Javoo · 有码::{{source.get('sx_host')+''||'https://51.51s4.shop'}}/index.php/live/lists?aid=4&t=776
+  ```
+  静态文本里的 `{{}}` 每次请求即时求值，**不进 ACache**，所以换线路后下拉刷新即生效。
+- `ruleLink` / `ruleImage` 用 `@js` 取当前 host 拼绝对地址：
+  ```
+  var h=String(source.get('sx_host')||'')||'https://51.51s4.shop';
+  return h + (u.charAt(0)==='/'?u:'/'+u);
+  ```
+  否则 `isUrl` 解析会用固定的 `sourceUrl`，换线路后文章链接仍指向旧域。
+- `ruleNextPage` 同样返回绝对 URL（站点“下一页”的 href + 当前 host），避免
+  `NetworkUtils.getAbsoluteURL(sortUrl, ...)` 拿到带 `{{}}` 的模板串。
+- 注意 Rhino 的 Java String 空串是 truthy：`source.get('x')||'默认'` 不回落，
+  必须 `String(source.get('x')+'')||'默认'`（`{{}}` 内）或 `String(...)` 后判空（JS 内）。
+
+## 7. 调试：WS 认证不是 header，是子协议
+
+LAN WebSocket（LT `ws://host:1123/rssSourceDebug`，E `1126`）握手要求：
+
+```
+Sec-WebSocket-Protocol: legado, legado.token.<base64url(token)>
+```
+
+Python:
+```python
+subprotocols=['legado','legado.token.'+base64.b64encode(b'a7894563').decode().rstrip('=')]
+ws.send(json.dumps({'tag': sourceUrl}))
+```
+用 `x-legado-token` 头会 403「Web 书源访问令牌未配置或不正确」。
+LT/E 的 WS 都会在收到大正文帧后断开连接，属正常；列表/正文长度以断开前最后一帧为准。
+
+## 8. AI剧这类“直链在另一个 CDN”的边界
+
+51sxsx 的 AI剧：
+- `/preview` 不支持（`暂无预览`）；
+- 页面 `MacPlayer.PlayUrl` / `a.live-eps-item[data-url]` 给 `https://vod.djqiepian.app/.../index.m3u8`；
+- App 内 `java.ajax` → `SSLHandshakeException`；WebView `fetch` → `Failed to fetch`；hls.js → `manifestLoadError`；
+- 站点自己的 `/static/player/dplayer.html`（DPlayer）在 Android WebView 里 `video.error.code=4`（原生 HLS 假支持）；
+- `/index.php/live/hlsp` 代理返回 403（上游取不到）。
+
+⇒ 不要为单站死磕：播放页保留剧集列表 + 失败提示 + “打开站点播放页”按钮；
+其他大类照常工作。若以后 CDN 恢复，现有 hls.js 链路会自动可用。
+
+## 9. 验证清单
+
+1. 列表：`ul.thumbnail-group > li` 20 条，标题/时间/链接/封面正确；
+2. 下一页：站点“下一页”href + 当前 host；末页返回空；
+3. 正文：20KB 播放器 HTML，`D.aid/ids/eps/iframe/rel/meta` 正确；
+4. 播放（eval_js + java.webView）：`readyState=4` + `currentTime>0`；
+5. 第三方线路：mock `window.__SJ_JAVA` 注入页面/API/线路页字符串，验证 `lines` 数量与标签；
+6. 面板：22 行全部 `viewName`/`action` 可执行，`reLoginView(false)` 被调用；
+7. 双端 LAN 保存 + `getRssSources` 逐字段 diff（E 版 `enableReadRecord/nextContentUrl` 会序列化成 null，属正常）。
