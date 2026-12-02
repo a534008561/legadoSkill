@@ -192,17 +192,25 @@ ws.send(json.dumps({'tag': sourceUrl}))
 用 `x-legado-token` 头会 403「Web 书源访问令牌未配置或不正确」。
 LT/E 的 WS 都会在收到大正文帧后断开连接，属正常；列表/正文长度以断开前最后一帧为准。
 
-## 8. AI剧这类“直链在另一个 CDN”的边界
+## 8. AI剧：WebView 被 RST、OkHttp 可通的“双层网络栈”站点
 
-51sxsx 的 AI剧：
+AI剧（aid=10）：
 - `/preview` 不支持（`暂无预览`）；
-- 页面 `MacPlayer.PlayUrl` / `a.live-eps-item[data-url]` 给 `https://vod.djqiepian.app/.../index.m3u8`；
-- App 内 `java.ajax` → `SSLHandshakeException`；WebView `fetch` → `Failed to fetch`；hls.js → `manifestLoadError`；
-- 站点自己的 `/static/player/dplayer.html`（DPlayer）在 Android WebView 里 `video.error.code=4`（原生 HLS 假支持）；
-- `/index.php/live/hlsp` 代理返回 403（上游取不到）。
+- 页面 `MacPlayer.PlayUrl` 给 `https://vod.djqiepian.app/.../index.m3u8`（43 段 × 6s，VOD，AES-128 KEY）；
+- 浏览器能播，但 Legado 内：
+  - 原生 `<video src=m3u8>` → `video.error.code=4`；
+  - `java.webView(m3u8)` → `net::ERR_CONNECTION_RESET`；
+  - `java.ajax(m3u8)` **正常**（Legado 的 OkHttp 栈能连）；
+  - `/index.php/live/hlsp` 代理 403（上游拒绝）。
 
-⇒ 不要为单站死磕：播放页保留剧集列表 + 失败提示 + “打开站点播放页”按钮；
-其他大类照常工作。若以后 CDN 恢复，现有 hls.js 链路会自动可用。
+⇒ 正解：hls.js + **run 桥取字节**（详见《方法-WebView经run桥取二进制与hls.js自定义Loader》）：
+1. 页面引入站点自带 `/static/player/dplayer/hls.min.js`；
+2. preloadJs 里 `window.__SJ_RUN = run`；
+3. 自定义 Loader：manifest 用 `J.ajax`（文本），key/分片用 Rhino `AnalyzeUrl.getByteArray()` + Base64 回传；
+4. `loader/pLoader/fLoader` 三处都设 `BridgeLoader`，回调必须带 `stats`；
+5. 只对 `djqiepian` / `aid=10` 启用桥，其它线路继续原生 `<video>`。
+
+模板版本变化后，**旧的 AI剧 文章正文缓存仍是旧模板**，要用没打开过的文章验证。
 
 ## 9. 验证清单
 
