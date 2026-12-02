@@ -121,6 +121,23 @@ while(b.charAt(b.length-1)==='=') b=b.substring(0,b.length-1);
 - 额外提供「📂 当前大类分类」按钮，`java.open('sort', JSON.stringify({名称:URL...}), 标题, source.getKey())`，
   直接把新大类的子分类列表打开（绕过 ACache，`RssSortActivity` 会优先使用传入的 JSON）；
 - **不要**自动弹 `java.open`（用户明确不喜欢“直接弹出”），只在用户点按钮时打开。
+- 分类名**不要**带大类前缀/emoji（用户要求）：sort 条目只写 `有码::<url>`；面板的「当前大类」按钮另行显示大类名即可。
+- 改分类命名后旧缓存仍会命中（key 只看 sortUrl 文本）⇒ 在 sortUrl 的 @js 里加一行版本注释（如 `/* v2: 分类名去掉前缀 */`）改变 key，强制重新求值。
+
+## 5.5 相关推荐必须页内切换，不能用 a[href]
+
+症状：播放页的「相关推荐」用 `<a href=文章URL>`，点一下 WebView 跳到原网站页面，自绘播放器丢失。
+
+正解：
+1. 相关卡片渲染成 `<div class="relA">`，`onclick` 里取该条的 `href`；
+2. `XMLHttpRequest` 同源 GET 该播放页 HTML；
+3. `DOMParser().parseFromString(html, 'text/html')` 解析出 title / iframe / `a.live-eps-item` / `ul.live-rel-grid` / meta / `MacPlayer.PlayUrl`；
+4. **原地替换**全局 `D` 的 ttl/art/aid/ids/iframe/play/eps/rel/meta，清空 lines/cur/eps/season/dead，`destroyHls + v.removeAttribute('src') + v.load()`；
+5. 重新 `renderEps/renderRel/renderLines`，有剧集就 `playEp(0)`，否则 `fetchPreview + build3rd`；
+6. **代际号** `loadGen`：每次切相关/切页 `++loadGen`，异步预览与 `setTimeout(build3rd)` 都校验代际，防止旧请求把上一部的线路/封面写回来；
+7. 无线路时同样给 28s 兜底提示 + “打开站点播放页”按钮。
+
+实测（aid=4 244564 → 相关 244595）：`D.ids` 原地变为 244595、标题更新、线路 4 条、`currentTime>0.3`，而 `location.href` 仍是原文章 URL —— 没有跳站。
 
 ## 6. 线路（域名）切换要同时改列表/下一页/文章链接/图片
 
