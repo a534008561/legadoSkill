@@ -76,9 +76,28 @@ JSON 转义 + Rhino 解析 + E 版对反斜杠敏感，几乎不可维护。
    ```
 6. `JSON.parse(String(J.ajax(api)))` → `lines[]`。
 7. 每条 `line.src`：相对路径补 `https://dr.drplayer.life`；`J.ajax(full)` 取线路页；
-   提取 `var SRC = "..."`，把 `\/` 还原为 `/`，得到 m3u8。
-8. 只保留最多 4 条，避免串行 `J.ajax` 把 WebView 卡太久；结果写 `sessionStorage`，TTL 20 分钟
-   （签名 m3u8 约 2 小时过期，不能永久缓存）。
+   提取 `var SRC = "..."`，把 `\/` 还原为 `/`。
+8. **相对 `var SRC` 必须按线路页 URL 自身的 origin 解析**，不能固定 `dr.drplayer.life`：
+   线路二~五的页面在各自的 `*.drapi.site` 主机上，`var SRC` 是 `/players/p123av/...`，
+   固定拼接会得到错误 URL，多线路还会因重复被去重，表现为“只剩 2 条且不能播”。
+9. **`var SRC` 不一定是 m3u8**：`action=stream` / `remote_control.php` 返回 MP4
+   （`content-type: video/mp4`），必须交给原生 `<video>`，不能塞给 hls.js。
+10. 只保留最多 8 条，避免串行 `J.ajax` 把 WebView 卡太久；结果写 `sessionStorage`，TTL 20 分钟
+    （签名 URL 约 2 小时过期，不能永久缓存）。**缓存 key 要带版本号**（如 `sx4_`），
+    模板修复后旧缓存里的错误线路才能立即失效，不必让用户手动清缓存。
+
+### 3.1 实战：青涩（pfcw）5 条线路
+
+`action=lines` 实测返回 5 条：
+
+| 线路 | 线路页 | `var SRC` |
+|---|---|---|
+| 线路一 | `/players/pfcw/pfcw.php?action=play&id=` | `media1-s.feic55.com/remote_control.php?...`（约 2 分钟过期，可能 403） |
+| 线路二~五 | 各自 drapi 主机上的 `/players/p123av/pfcw/pfcw.php?action=play&v=` | 相对 `/players/p123av/pfcw/pfcw.php?action=stream&...`（MP4） |
+
+- 线路一 403 时自动降级到下一条；
+- 线路二~五按各自 origin 解析后都是 MP4，用原生 `<video>` 播放；
+- 实测 `lines=5`，`cur=1`（线路一失败自动切线路二），`currentTime>0`。
 
 ## 4. 线路候选：直连 + 同源代理双候选
 
