@@ -584,3 +584,10 @@ var url = interfaces[current][1];
 - **状态**: LT `check_source` 1/1 + `debug_source` 搜索/发现/专题全链路全绿；E 版 LAN 1125 `saveBook→refreshToc→getBookContent→deleteBook` 三集正文实测通过
 - **改版要点**: ①根域 `xxbgwypx.cc` 全灭 → `qxeylvrkf.cc`/`hvgbwwrxd.cc`（19 大学子域 × 2，全活）②正文改 `POST /api/videos/{id}[/episodes/{n}]/playback` → `data.streams.main`（旧 `<source src>` 已成空标签）③`/ai-huanlian/` `/ai-mogai/` 410 下线，新增 `/original/` `/newest/` `/recommend/` ④图床 `drleao.cn→qnlycc.cn`，AES 密钥不变、新增 PNG IEND 截尾 ⑤发现页 8 入口每项 url 独立 `@js` 跟随 `hg_line`（绕 exploreKinds 缓存）
 - **沉淀文档**: [方法-发现页per-kind动态URL绕exploreKinds缓存](../references/方法-发现页per-kind动态URL绕exploreKinds缓存.md) · [方法-视频站m3u8迁入播放API的识别与改造](../references/方法-视频站m3u8迁入播放API的识别与改造.md)
+
+### 31. 芒果书城 🔞（mg1050.cc 单源双模式：小说 / 漫画）+ 短剧订阅源
+- **文件**: [芒果书城_单源双模式](./芒果书城_mg1050.cc_单源双模式.json) · [芒果短剧订阅源](./芒果短剧_mg1050.cc_订阅源.json)
+- **类型**: 书源（`bookSourceType=0`，按 `bookUrl` 自动切 `book.type` 8/64）+ 订阅源（`type=0` 自绘 hls.js 播放器）
+- **状态**: LT `check_source` 2/2（小说/漫画两种模式各 1/1）+ `debug_source` 双模式搜索/详情/目录/正文全绿；E 1125 `refreshToc` + `getBookContent` 双形态通过（书架 type 自动为 8/64）；E `/image` 实测漫画图 1080×2340、封面 400×866
+- **核心**: 登录面板「📖 小说模式 / 🖼 漫画模式」写 `mgBkMode` 并 `source.refreshExplore()` 清发现缓存，`exploreUrl=@js:MG_bkExplore(source)` 按模式返回 12 个分类；`searchUrl` 也随 `bs={{MG_bkMode(source)}}` 联动；`book.type` 在 `ruleBookInfo.init` 与 `ruleToc.chapterList` 两处重设；发布页三层发现 + AES 接口 + `imageDecode` 双通道同前
+- **沉淀文档**: [方法-发布页targetUrl三层发现与AES-HLS签名短剧订阅源-mg1050](../references/方法-发布页targetUrl三层发现与AES-HLS签名短剧订阅源-mg1050.md)（§12 单源双模式） · [方法-单源多模式切换书源制作](../references/方法-单源多模式切换书源制作.md)
