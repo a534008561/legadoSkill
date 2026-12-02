@@ -287,3 +287,5 @@ HTML 方案链路长（WebView / hls.js / CORS / Origin / 预加载去重 / 占�
 - **不适用**：H265 / bytevc2 / DRM-CENC / 需要前端解密的流 / master playlist 相对变体未改写。
 - **缓存提醒**：data URI 内容随章节正文缓存；若站点 `auth_key` 极短效，重播可能用到旧文本，需要刷新正文或缩短缓存。
 - **最终验证**：Legado-team + Legado-E 双端真机；本方法已在 2048ai2（Sigma 视频）双端实测正常。
+
+- **延伸（261202）**：若 `<video>` / WebView 直接请求报 `net::ERR_CONNECTION_RESET`，而 `java.ajax(m3u8)` 正常，说明站点只放行 Legado 的 OkHttp 栈；此时 data URI 也救不了（分片同样取不到）。改用 run 桥取字节 + hls.js 自定义 Loader：`方法-WebView经run桥取二进制与hls.js自定义Loader.md`。
