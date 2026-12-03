@@ -155,6 +155,86 @@ hanime1：主域被 GFW DNS 污染返 RST，`vdownload.hembed.com` 被 SNI 封�
    `vdownload.hembed.com` → CNAME 链查到 `1497203185.rsc.cdn77.org`（CDN77 客户原生主机），签名只绑路径 ⇒ 直接可用。**通用方法论：SNI 封锁 → 查 CNAME → 用 CDN 主机名。**
 2. `debug_source` 的 key **必须自带 `{"dnsIp":…}`**，否则走 Cronet 用被污染 DNS → 31 秒 `ERR_CONNECTION_TIMED_OUT`（浪费一整轮调试）。
 
+### 5.1 ★`dnsIp` 的另一个大用途：让请求走 Cronet 以绕过 **Cloudflare TLS 指纹拦截**
+
+原先本文只把 `dnsIp` 当「DNS 污染/选线」工具，261203 在 dichtienghoa.net 上发现它的关键副作用：
+
+> **只要 `dnsIp` 非 null，`AnalyzeUrl.getClient()` 就会启用 `Cronet.interceptor`，请求改走 Cronet（Chromium 的 TLS/HTTP2 栈），TLS 指纹与真实 Chrome 一致。**
+
+而 CF Bot 管理正是按 TLS 指纹拦 OkHttp 的（返回 5.5KB `Just a moment`，UA / Client Hints / `cf_clearance` 全对齐都无效）。所以：
+
+```json
+https://site/api/models/story?q=xx&page=1,{"dnsIp":"172.67.177.214,104.21.91.188","timeout":25000}
+```
+
+- 不带 `dnsIp` → 5575B 挑战页
+- 带真实 `dnsIp` → **1.2~2.0s 拿到真 JSON**，完全不用 WebView（WebView 版每页 5~7s）
+- 写**假 IP**（如 `1.2.3.4`）→ 反而 15s 超时，比不带还慢
+
+实测收益（894 章的书）：目录 24.9s → **2.4s**（10×），发现页 6.5s → 1.2s，搜索 19.5s → 6.1s。
+
+#### IP 来源：DoH 实时解析 + 30 分钟缓存（不要写死）
+
+```js
+function dthIps(){
+  var now=new Date().getTime();
+  try{ var c=String(source.get('dthIp')||'');
+       if(c){ var o=JSON.parse(c); if(o&&o.ip&&o.t&&(now-o.t)<1800000) return String(o.ip); } }catch(e){}
+  var ips=[];
+  try{  // 阿里 DoH，国内实测 417ms，首选
+    var b=String(java.ajax('https://dns.alidns.com/resolve?name=site.com&type=A',6000)||'');
+    var a=(JSON.parse(b).Answer)||[];
+    for(var i=0;i<a.length;i++) if(a[i].type===1&&a[i].data) ips.push(String(a[i].data));
+  }catch(e){}
+  if(!ips.length){  // 备用
+    try{
+      var b2=String(java.ajax('https://doh.pub/dns-query?name=site.com&type=A',6000)||'');
+      var a2=(JSON.parse(b2).Answer)||[];
+      for(var k=0;k<a2.length;k++) if(a2[k].type===1&&a2[k].data) ips.push(String(a2[k].data));
+    }catch(e){}
+  }
+  var ip=ips.join(',');   // 逗号多 IP，Cronet 自动 failover
+  if(ip){ try{ source.put('dthIp', JSON.stringify({ip:ip,t:now})); }catch(e){} }
+  return ip;
+}
+```
+
+**DoH 可用性实测（重要）**：`dns.alidns.com` ✅417ms、`doh.pub` ✅967ms、`cloudflare-dns.com` ❌12s 超时、`dns.google` ❌12s 超时。国内环境别用 CF/Google 的 DoH。
+
+#### 失败自愈
+
+IP 失效时返回挑战页，要能自己换：
+
+```js
+for(var attempt=0; attempt<2; attempt++){
+  var o={timeout:30000, headers:hd}; if(ip) o.dnsIp=ip;
+  var b=String(java.ajax(u+','+JSON.stringify(o), 35000)||'');
+  if(b && b.indexOf('Just a moment')<0 && b.indexOf('cf-mitigated')<0
+     && b.indexOf('challenge-platform')<0) return b;
+  try{ source.put('dthIp',''); }catch(e){}   // 丢弃缓存 IP
+  ip=dthIps();
+}
+```
+
+挑战判据三个一起查（`Just a moment` / `cf-mitigated` / `challenge-platform`），漏一个会把挑战页当正文。
+
+#### 两层门禁要分清
+
+CF 过了**不等于**能拿到数据，站点自身的业务校验还在。dichtienghoa 的 `/api/` 必须三件套：
+
+| 报错 | 缺什么 |
+|---|---|
+| `Invalid CSRF token` | 缺/错 `x-csrf-token`（值取 Cookie `_csrfToken`） |
+| `API access forbidden from public web` | 缺 `Origin` 或 `Referer` |
+
+而 `_csrfToken` 在 `exploreUrl`/`searchUrl` 的 `@js` 里可能**还没种下**，需先用 dnsIp 打一次首页预热（预热请求也必须带 dnsIp，否则它自己被拦，拿不到 Set-Cookie）。
+
+#### 不适用场景（此时才退回 WebView）
+
+CF 开了 **Turnstile/Managed Challenge 人机验证**、**IP 级封禁**、或校验 **JA3/JA4 白名单**（Cronet 指纹不在名单）时，`dnsIp` 也会拿到挑战页 —— 判据是「`dnsIp` 失败但 `webView:true` 成功」。
+
+> 详见 [方法-dnsIp绕过CF的TLS指纹拦截](方法-dnsIp绕过CF的TLS指纹拦截.md)。
+
 ---
 
 ## 六、hosts 池 + 测速选线 + 变量自愈的完整闭环
