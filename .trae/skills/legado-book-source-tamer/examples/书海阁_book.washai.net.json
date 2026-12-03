@@ -1,59 +1,61 @@
 {
-  "bookSourceComment": "【书海阁 book.washai.net · 2026-11-25 改版修复 v3】\n· ★站点 11-25 再次改版，本次两处修复：搜索无结果 / 正文 PoW 规则失效\n· ①搜索：/book/searchByPage 现在强制 X-Browser-Token(novel_browser_token)，但 SSR 页已不再下发该 Cookie（清 Cookie 冷启动实测为空）=> 恒 403「请求无效」；回退 SSR 搜索页 /book/bookclass.html?k={{key}}，首屏结果服务端直出、无需 token（该页 ?page=2 返回 404，搜索仅首屏可用，属站点限制）\n· ②正文：#showReading 重新内嵌正文，readPageBootstrap 移除 readLocked，前端 book_content_page.js 已删 challenge/unlock；回退 SSR 选择器 id.showReading@class.readChapterAppendBody@html，不再走 PoW 读门\n· 详情/目录/发现页 SSR 规则实测仍可用；header 内置 Chrome UA；无全局限速\n· 无登录/发布页：游客可读全站；enabledCookieJar 保留供目录/详情会话使用\n· 兼容：规则全为 CSS/JSONPath，无 @js 依赖，LT 与 E 版一致",
-  "bookSourceGroup": "AI",
-  "bookSourceName": "📚书海阁",
+  "bookSourceName": "📖书海阁",
+  "bookSourceGroup": "自己使用",
+  "bookSourceUrl": "https://book.washai.net/",
   "bookSourceType": 0,
-  "bookSourceUrl": "https://book.washai.net",
-  "bookUrlPattern": "^https?://book\\.washai\\.net/book/(?:indexList-\\d+\\.html|indexList/\\d+/\\d+\\.html|\\d+\\.html|\\d+/\\d+\\.html)(?:\\?.*)?$",
-  "concurrentRate": "",
-  "customButton": false,
-  "customOrder": 21,
+  "bookSourceComment": "261203 v4 修复\n① 正文为空：站点改为 #showReading 空壳 + JS 拉 /book/queryReadPage（需 X-Browser-Token 头）。令牌不再由页面下发，改为 POST /browser/renew 获取（游客也能拿，2 小时有效，enabledCookieJar 自动存）。ruleContent 用 @js：无令牌先 renew，403 再 renew 重试一次，取 data.contentHtml 拆 <p> 输出。\n② 发现失效：改走 SSR（分类 /book/bookclass.html?c=N&page={{page}} 20本/页；榜单 /book/book_ranking.html?type=0~3 每榜30本），不再依赖令牌。书架只留\"打开网站页面\"按钮。\n③ 详情分类取错：div.nav_sub a:eq(1) 取到\"作品分类\"，改 a#bookCatBadge；简介改 #bookIntro 正文。\n④ 搜索保留 SSR /book/bookclass.html?k={{key}}（第2页 404，不加 {{page}}）。\n⑤ concurrentRate 由 1/1500 改为 3/1000（够快又能防批量翻页触发风控）；补 bookUrlPattern 防发现页空列表收幽灵书。\n⑥ 目录：站点每页都重复输出卷标题（正文卷/第一卷：默认），ruleToc 直接跳过卷行，避免 13 页叠出 13 个重复分卷。\n注意：VIP 章节需登录并在站点订阅，正文会提示；免费章无需登录。",
+  "customOrder": 1,
   "enabled": true,
   "enabledCookieJar": true,
   "enabledExplore": true,
-  "eventListener": false,
-  "exploreUrl": "[{\"title\":\"📚全部作品\",\"url\":\"https://book.washai.net/book/bookclass.html?page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"玄幻奇幻\",\"url\":\"https://book.washai.net/book/bookclass.html?c=1&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"武侠仙侠\",\"url\":\"https://book.washai.net/book/bookclass.html?c=2&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"都市言情\",\"url\":\"https://book.washai.net/book/bookclass.html?c=3&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"历史军事\",\"url\":\"https://book.washai.net/book/bookclass.html?c=4&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"科幻灵异\",\"url\":\"https://book.washai.net/book/bookclass.html?c=5&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"网游竞技\",\"url\":\"https://book.washai.net/book/bookclass.html?c=6&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"女生频道\",\"url\":\"https://book.washai.net/book/bookclass.html?c=7&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"次元同人\",\"url\":\"https://book.washai.net/book/bookclass.html?c=8&page={{page}}\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"🔥人气榜\",\"url\":\"https://book.washai.net/book/book_ranking.html?type=0\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"🆕新书榜\",\"url\":\"https://book.washai.net/book/book_ranking.html?type=1\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"📈更新榜\",\"url\":\"https://book.washai.net/book/book_ranking.html?type=2\",\"style\":{\"layout_flexBasisPercent\":0.5}},{\"title\":\"💬评论榜\",\"url\":\"https://book.washai.net/book/book_ranking.html?type=3\",\"style\":{\"layout_flexBasisPercent\":0.5}}]",
-  "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36\", \"Accept\": \"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\", \"Accept-Language\": \"zh-CN,zh;q=0.9\"}",
-  "ruleBookInfo": {
-    "author": "id.bookAuthor@text",
-    "coverUrl": "id.bookCoverImg@src",
-    "kind": "id.bookCatBadge@text",
-    "lastChapter": "id.lastIndexLink@text",
-    "name": "id.bookName@text",
-    "tocUrl": "id.allIndexLink@href",
-    "wordCount": "id.bookWordCount@text"
-  },
-  "ruleContent": {
-    "content": "id.showReading@class.readChapterAppendBody@html##<script[\\s\\S]*?</script>|<style[\\s\\S]*?</style>"
-  },
-  "ruleExplore": {
-    "author": "class.classBookAuthor@tag.a@text||class.rankCardAuthor@tag.a@text##^榜单第[一二三四五六七八九十\\d]+$",
-    "bookList": "id.bookList@class.classBookCard||id.bookRankList@class.rankCard",
-    "bookUrl": "class.classBookTitle@tag.a@href||class.rankCardTitle@tag.a@href",
-    "coverUrl": "class.classBookCover@tag.img@src||class.rankCardCover@tag.img@src",
-    "intro": "class.classBookDesc@text||class.rankCardDesc@text",
-    "kind": "class.classCoverCat@text||class.rankCoverCat@text",
-    "lastChapter": "class.classBookChapter@tag.a@text",
-    "name": "class.classBookTitle@tag.a@text||class.rankCardTitle@tag.a@text",
-    "wordCount": "@js:(function(){var t='';try{var e=result;var x=e.select('p.classBookMeta');if(x.size()===0)x=e.select('p.rankCardMeta');if(x.size()>0)t=String(x.get(0).text());}catch(err){}var m=t.match(/·\\s*([^\\s]+)\\s*$/);return m?m[1]:'';})()"
-  },
+  "bookUrlPattern": "https?://book\\.washai\\.net/book/\\d+\\.html",
+  "concurrentRate": "3/1000",
+  "loginUrl": "https://book.washai.net/user/login.html",
+  "weight": 0,
+  "searchUrl": "/book/bookclass.html?k={{key}}",
+  "exploreUrl": "@js:\nvar B = \"https://book.washai.net\";\nvar ck = cookie.getCookie(B + \"/\") || \"\";\nvar logged = /FrontRefreshToken=/.test(ck) || /FrontLogin=1/.test(ck);\nvar st = {};\ntry { st = JSON.parse(source.getVariable() || \"{}\") || {}; } catch (e) { st = {}; }\nvar mineOpen = (st.mine !== false);\nvar catOpen = (st.cat !== false);\nvar rankOpen = (st.rank !== false);\nvar ui = [];\nfunction head(key, label, open) {\n    ui.push({\n        title: (open ? \"▼ \" : \"▶ \") + label, url: \"\", type: \"button\",\n        action: \"(function(){var s={};try{s=JSON.parse(source.getVariable()||'{}')||{}}catch(e){};s['\" + key + \"']=(s['\" + key + \"']===false?true:false);source.setVariable(JSON.stringify(s));})();java.refreshExplore();\",\n        style: {layout_flexGrow: 1, layout_flexBasisPercent: 1}\n    });\n}\nfunction cell(t, u, w, ty, ac) {\n    var o = {title: t, url: u || \"\", style: {layout_flexGrow: 1, layout_flexBasisPercent: w}};\n    if (ty) o.type = ty;\n    if (ac) o.action = ac;\n    ui.push(o);\n}\n\n// ① 我的\nhead(\"mine\", \"👤 我的\", mineOpen);\nif (mineOpen) {\n    if (logged) {\n        cell(\"🔵 已登录\", \"\", 0.46);\n        cell(\"🚪 退出登录\", \"\", 0.46, \"button\",\n            \"cookie.removeCookie('\" + B + \"/');java.toast('已退出登录');java.refreshExplore();\");\n    } else {\n        cell(\"🔴 未登录（不影响阅读）\", \"\", 0.46);\n        cell(\"🔑 去登录\", \"\", 0.46, \"button\",\n            \"java.startBrowserAwait('\" + B + \"/user/login.html','登录完成后返回');java.refreshExplore();\");\n    }\n    cell(\"📚 书架(网站)\", \"\", 0.46, \"button\",\n        \"java.startBrowserAwait('\" + B + \"/user/read_history.html','书架页面');\");\n    cell(\"ℹ️ 关于\", \"\", 0.46, \"button\",\n        \"java.longToast(String(source.bookSourceComment||''));\");\n}\n\n// ② 分类（SSR，20本/页）\nhead(\"cat\", \"📚 分类\", catOpen);\nif (catOpen) {\n    cell(\"全部作品\", B + \"/book/bookclass.html?page={{page}}\", 0.3);\n    var cats = [[\"玄幻奇幻\", 1], [\"武侠仙侠\", 2], [\"都市言情\", 3], [\"历史军事\", 4],\n                [\"科幻灵异\", 5], [\"网游竞技\", 6], [\"女生频道\", 7], [\"次元同人\", 8]];\n    for (var i = 0; i < cats.length; i++) {\n        cell(cats[i][0], B + \"/book/bookclass.html?c=\" + cats[i][1] + \"&page={{page}}\", 0.3);\n    }\n}\n\n// ③ 榜单（SSR，每榜30本）\nhead(\"rank\", \"🔥 榜单\", rankOpen);\nif (rankOpen) {\n    var ranks = [[\"人气榜\", 0], [\"新书榜\", 1], [\"更新榜\", 2], [\"评论榜\", 3]];\n    for (var k = 0; k < ranks.length; k++) {\n        cell(ranks[k][0], B + \"/book/book_ranking.html?type=\" + ranks[k][1], 0.3);\n    }\n}\nJSON.stringify(ui);",
   "ruleSearch": {
-    "bookList": "id.bookList@class.classBookCard||id.bookRankList@class.rankCard",
-    "name": "class.classBookTitle@tag.a@text||class.rankCardTitle@tag.a@text",
-    "author": "class.classBookAuthor@tag.a@text||class.rankCardAuthor@tag.a@text##^榜单第[一二三四五六七八九十\\d]+$",
-    "bookUrl": "class.classBookTitle@tag.a@href||class.rankCardTitle@tag.a@href",
-    "coverUrl": "class.classBookCover@tag.img@src||class.rankCardCover@tag.img@src",
-    "intro": "class.classBookDesc@text||class.rankCardDesc@text",
-    "kind": "class.classCoverCat@text||class.rankCoverCat@text",
-    "lastChapter": "class.classBookChapter@tag.a@text",
-    "wordCount": "@js:(function(){var t='';try{var e=result;var x=e.select('p.classBookMeta');if(x.size()===0)x=e.select('p.rankCardMeta');if(x.size()>0)t=String(x.get(0).text());}catch(err){}var m=t.match(/·\\s*([^\\s]+)\\s*$/);return m?m[1]:'';})()"
+    "bookList": "@css:#bookList > article",
+    "name": "@css:h3.classBookTitle > a@text",
+    "author": "@css:p.classBookAuthor > a@text",
+    "kind": "@css:a.classCoverCat@text",
+    "wordCount": "@css:p.classBookMeta@text##^[^·]*·\\s*",
+    "lastChapter": "@css:p.classBookChapter > a@text",
+    "intro": "@css:p.classBookDesc@text",
+    "coverUrl": "@css:span.classBookCover img@src",
+    "bookUrl": "@css:h3.classBookTitle > a@href"
+  },
+  "ruleBookInfo": {
+    "name": "@css:h1#bookName@text",
+    "author": "@css:a#bookAuthor@text",
+    "kind": "@css:a#bookCatBadge@text",
+    "wordCount": "@css:em#bookWordCount@text",
+    "lastChapter": "@css:a#lastIndexLink@text",
+    "intro": "@js:\n(function () {\n    var B = \"https://book.washai.net\";\n    var m = String(baseUrl || \"\").match(/\\/book\\/(\\d+)\\.html/);\n    if (!m) return \"\";\n    var bid = m[1];\n    function token() {\n        var c = cookie.getCookie(B + \"/\") || \"\";\n        var t = c.match(/novel_browser_token=([^;]+)/);\n        return t ? t[1] : \"\";\n    }\n    function renew() {\n        try {\n            java.ajax(B + \"/browser/renew,\" + JSON.stringify({\n                method: \"POST\",\n                headers: {\"X-Requested-With\": \"XMLHttpRequest\", \"Origin\": B, \"Referer\": B + \"/\"}\n            }));\n        } catch (e) {}\n    }\n    function load() {\n        var u = B + \"/book/queryBookDetail/\" + bid;\n        var h = {\n            \"X-Browser-Token\": token(),\n            \"X-Requested-With\": \"XMLHttpRequest\",\n            \"Accept\": \"application/json, text/javascript, */*; q=0.01\",\n            \"Origin\": B,\n            \"Referer\": String(baseUrl)\n        };\n        try {\n            return JSON.parse(String(java.ajax(u + \",\" + JSON.stringify({headers: h}))));\n        } catch (e) {\n            return null;\n        }\n    }\n    if (!token()) renew();\n    var j = load();\n    if (!j || j.code !== 200) { renew(); j = load(); }\n    if (j && j.code === 200 && j.data && j.data.bookDesc) {\n        return String(j.data.bookDesc).replace(/\\r/g, \"\").trim();\n    }\n    try {\n        return String(org.jsoup.Jsoup.parse(String(result)).select(\"#bookDesc\").text()).trim();\n    } catch (e) {\n        return \"\";\n    }\n})()",
+    "coverUrl": "@css:img#bookCoverImg@src##^/##https://book.washai.net/",
+    "tocUrl": "@css:a#allIndexLink@href"
   },
   "ruleToc": {
-    "chapterList": "id.bookIndexList@tag.li@tag.a",
-    "chapterName": "text##\\s*\\[[^\\]]*\\]$",
+    "chapterList": "@js:\nvar list = [];\nvar doc = org.jsoup.Jsoup.parse(String(result));\nvar lis = doc.select(\"ul#bookIndexList > li\");\nfor (var i = 0; i < lis.size(); i++) {\n    var li = lis.get(i);\n    // 站点每一页目录都会重复输出卷标题（正文卷/第一卷：默认），全是噪音，直接跳过\n    if (li.hasClass(\"catalogVolumeHeading\") || li.select(\"a\").size() === 0) continue;\n    var a = li.select(\"a\").first();\n    var t = String(a.text()).trim();\n    var href = String(a.attr(\"href\") || \"\").trim();\n    if (!t || !href) continue;\n    if (href.indexOf(\"http\") !== 0 && href.indexOf(\"//\") !== 0) {\n        href = \"https://book.washai.net\" + (href.charAt(0) === \"/\" ? \"\" : \"/\") + href;\n    }\n    var isVip = /\\[VIP\\]/i.test(t);\n    var name = t.replace(/\\[\\s*免费\\s*\\]/g, \"\").replace(/\\[\\s*VIP\\s*\\]/gi, \"\").replace(/免费/g, \"\").replace(/VIP/gi, \"\").trim();\n    if (!name) continue;\n    list.push({text: (isVip ? \"🔒 \" : \"📝 \") + name, href: href, vip: isVip});\n}\nlist;",
+    "chapterName": "text",
     "chapterUrl": "href",
-    "nextTocUrl": "@js:(function(){\nvar h='';try{h=String(src||'');}catch(e){}\nif(h.indexOf('pgBtn')<0){try{h=String(result||'');}catch(e2){}}\nvar u=null;\ntry{var d=org.jsoup.Jsoup.parse(h);var a=d.select('a.pgBtn');\nfor(var i=0;i<a.size();i++){if(String(a.get(i).text()).indexOf('\\u4e0b\\u4e00\\u9875')>=0){var x=String(a.get(i).attr('href'));if(x){u=x;break;}}}\n}catch(e3){}\nif(!u){var m=h.match(/href=\"([^\"]+)\"[^>]*>\\u4e0b\\u4e00\\u9875</);if(m)u=m[1];}\nreturn u||null;\n})()"
+    "isVolume": "volume",
+    "isVip": "vip",
+    "nextTocUrl": "//*[@id=\"indexPager\"]//a[contains(text(),\"下一页\")]/@href"
   },
-  "searchUrl": "/book/bookclass.html?k={{key}}",
-  "weight": 0
+  "ruleContent": {
+    "content": "@js:\n(function () {\n    var B = \"https://book.washai.net\";\n    var m = String(baseUrl || \"\").match(/\\/book\\/(\\d+)\\/(\\d+)\\.html/);\n    if (!m) return \"（无法识别章节地址，请刷新目录后重试）\";\n    var bid = m[1], cid = m[2];\n    function token() {\n        var c = cookie.getCookie(B + \"/\") || \"\";\n        var t = c.match(/novel_browser_token=([^;]+)/);\n        return t ? t[1] : \"\";\n    }\n    function renew() {\n        try {\n            java.ajax(B + \"/browser/renew,\" + JSON.stringify({\n                method: \"POST\",\n                headers: {\"X-Requested-With\": \"XMLHttpRequest\", \"Origin\": B, \"Referer\": B + \"/\"}\n            }));\n        } catch (e) {}\n    }\n    function load() {\n        var u = B + \"/book/queryReadPage?bookId=\" + bid + \"&bookIndexId=\" + cid + \"&contentFormat=html\";\n        var h = {\n            \"X-Browser-Token\": token(),\n            \"X-Requested-With\": \"XMLHttpRequest\",\n            \"Accept\": \"application/json, text/javascript, */*; q=0.01\",\n            \"Origin\": B,\n            \"Referer\": String(baseUrl)\n        };\n        var raw = \"\";\n        try {\n            raw = String(java.ajax(u + \",\" + JSON.stringify({headers: h})));\n        } catch (e) {\n            return {code: -1, msg: \"网络错误\"};\n        }\n        try {\n            return JSON.parse(raw);\n        } catch (e) {\n            return {code: -2, msg: \"返回异常\"};\n        }\n    }\n    if (!token()) renew();\n    var j = load();\n    if (!j || j.code !== 200) { renew(); j = load(); }\n    if (!j || j.code !== 200) {\n        return \"（正文获取失败：\" + ((j && j.msg) || \"未知错误\") + \"，请返回详情页重试）\";\n    }\n    var d = j.data || {};\n    var html = String(d.contentHtml || \"\");\n    if (!html) {\n        if (d.needBuy === true || (d.bookIndex && String(d.bookIndex.isVip) === \"1\")) {\n            return \"（本章为VIP章节，请登录并在书海阁订阅后阅读）\";\n        }\n        return \"（本章暂无正文，可能未发布或已删除）\";\n    }\n    var doc = org.jsoup.Jsoup.parse(html);\n    var ps = doc.select(\"p\");\n    var out = [];\n    for (var i = 0; i < ps.size(); i++) {\n        var tx = String(ps.get(i).text()).trim();\n        if (tx) out.push(tx);\n    }\n    if (out.length === 0) return doc.text();\n    return out.join(\"\\n\");\n})()"
+  },
+  "ruleExplore": {
+    "bookList": "@css:article.classBookCard, article.rankCard",
+    "name": "@css:h3.classBookTitle > a, h3.rankCardTitle > a@text",
+    "author": "@css:p.classBookAuthor > a, p.rankCardAuthor > a@text",
+    "kind": "@css:a.classCoverCat, a.rankCoverCat@text",
+    "wordCount": "@css:p.classBookMeta, p.rankCardMeta@text##^[^·]*·\\s*",
+    "intro": "@css:p.classBookDesc, p.rankCardDesc@text",
+    "lastChapter": "@css:p.classBookChapter > a@text",
+    "coverUrl": "@css:span.classBookCover img, span.rankCardCover img@src",
+    "bookUrl": "@css:h3.classBookTitle > a, h3.rankCardTitle > a@href"
+  },
+  "jsLib": ""
 }
