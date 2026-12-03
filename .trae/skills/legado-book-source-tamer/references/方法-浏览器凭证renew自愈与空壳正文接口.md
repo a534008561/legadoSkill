@@ -74,3 +74,11 @@
 - [ ] 故意写坏 Cookie 里的 token → 跑规则 → 验证「403→renew→200」真的能自愈（最有力的一条）
 - [ ] `java.ajax` 只重试一次，避免死循环打爆站点
 - [ ] 正文 HTML 用 jsoup 拆 `<p>`，别直接 `##<[^>]+>##`（会丢分段）
+
+## 七、双端（LT / E）落地注意
+
+- **两个客户端各存一份书源，LAN 1122（LT）保存不会同步到 1125（E 版）**。E 版常见症状：同一本书 LT 正常、E 版正文空白——先用 `GET http://<ip>:1125/getBookSource?url=` 看 E 侧是不是还是旧版规则。
+- E 版 `getElements` 只接受 `java.util.List`：目录/列表 `@js` 必须 `var list=new Packages.java.util.ArrayList(); list.add(JSON.stringify({...})); return list;`，子字段 `$.key`，否则 E 版目录 CCE 变空。
+- 旧书架条目的 `baseUrl` 可能不是章节页（例如只剩书籍页），正文规则要能从 `result` 的 `readPageBootstrap`（`"book":{"id":..}` / `"bookIndex":{"id":..}`）兜底取 id。
+- 免费站提示文案不要写「VIP/订阅」，用户会当成规则错判；写「需要登录后阅读」即可。
+- E 版验收四步：`/saveBook` → `/refreshToc` → `/getChapterList` → `/getBookContent?url=&index=N`（index 选没读过的，避免正文缓存），最后 `/deleteBook` 清理。
