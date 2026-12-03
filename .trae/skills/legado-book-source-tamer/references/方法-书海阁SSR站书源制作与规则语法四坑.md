@@ -299,3 +299,90 @@ return u||null;
 | MCP `save_source` + `get_source` 回读 | 保存成功，searchUrl/ruleSearch/ruleContent 与本地 v3 一致 |
 | `debug_source` 关键词「斗破苍穹」 | 搜索 3 本 → 详情 → 目录 17 页 1663 章 → 正文完整 2500 字 |
 | 发现页 Jsoup 抽测 | 分类页 20 本、榜单 30 本，`ruleExplore` 双模板匹配正常 |
+
+---
+
+## 八、2026-12-03 三次改版：正文回空壳 + 浏览器凭证改为 /browser/renew 下发（v4）
+
+> 11-25 的 v3（SSR 正文直出）已失效。12-03 实测：`#showReading` 又是空的，正文只能走 `/book/queryReadPage`；但这次**没有 PoW**，卡点变成「令牌从哪里来」——页面不再 `Set-Cookie` 下发 `novel_browser_token`，改为前端在被 403 时 `POST /browser/renew` 续期。成品 `书海阁_修复版_v4_20261203.json`，全链路 debug 全绿 + `check_source` 1/1。
+
+### 版本沿革（第三轮）
+
+| 版本 | 正文 | 令牌 | 状态 |
+|---|---|---|---|
+| 11-04 v1 | SSR `#showReading .readChapterAppendBody` | 页面下发 | 失效 |
+| 11-19 v2 | SHA-256 PoW 读门 | 页面下发 | 失效 |
+| 11-25 v3 | SSR 内嵌正文 | 无 | 失效 |
+| 12-03 v4 | **`GET /book/queryReadPage`（需 `X-Browser-Token`，无 PoW）** | **`POST /browser/renew` 自愈** | 当前可用 |
+
+### 关键取证（每步都做了反向验证）
+
+1. 章节页 `#showReading` 空壳；`readPageBootstrap` 里**无 `readLocked`**；`book_content_page.js?v=20261025_4` 里只有 `queryReadPage`，全文无 `challenge`/`unlock` ⇒ PoW 真的没了。
+2. `front_request.js` 的 `sendChapter()` 暴露新机制：403 且响应头 `X-Browser-Renew: 1` 时调 `renewBrowserCredential()` → `POST /browser/renew`。
+3. curl 冷启动章节页/首页 → **只下发 `novel_presence_device_id`，没有 `novel_browser_token`**；`POST /browser/renew`（头 `X-Requested-With`）→ `204` + `Set-Cookie: novel_browser_token=v1.<ts>.<hash>.<sig>; Max-Age=7200`。
+4. 接口对照：`GET /book/queryReadPage?bookId&bookIndexId&contentFormat=html` 无 token → `403 {"code":403,"msg":"请求无效"}`；带 `X-Browser-Token`+`X-Requested-With`+`Referer`+`Origin` → `200`，`data.contentHtml` 是 `<p>` 段落。
+5. **renew 自愈实测（app 内 eval_js）**：把 Cookie 里的 token 改成 `bad-token-123` → 接口 403；`java.ajax` 调 `/browser/renew` 后 `cookie.getCookie` 立刻读到新 token；再请求 → `200` + `contentHtml` 3353 字。⇒ **`java.ajax` 的响应 Set-Cookie 会写入 Legado CookieStore（enabledCookieJar=true 时），不必用 WebView**。
+
+### ruleContent 模板（可复用到任何「空壳页 + 接口取正文 + 凭证续期」站）
+
+```js
+@js:
+(function () {
+    var B = "https://book.washai.net";
+    var m = String(baseUrl || "").match(/\/book\/(\d+)\/(\d+)\.html/);   // 从章节 URL 取 bookId/chapterId
+    if (!m) return "（无法识别章节地址，请刷新目录后重试）";
+    var bid = m[1], cid = m[2];
+    function token() { var c = cookie.getCookie(B + "/") || ""; var t = c.match(/novel_browser_token=([^;]+)/); return t ? t[1] : ""; }
+    function renew() { try { java.ajax(B + "/browser/renew," + JSON.stringify({method:"POST", headers:{"X-Requested-With":"XMLHttpRequest","Origin":B,"Referer":B+"/"}})); } catch (e) {} }
+    function load() {
+        var u = B + "/book/queryReadPage?bookId=" + bid + "&bookIndexId=" + cid + "&contentFormat=html";
+        var h = {"X-Browser-Token": token(), "X-Requested-With":"XMLHttpRequest", "Accept":"application/json, text/javascript, */*; q=0.01", "Origin": B, "Referer": String(baseUrl)};
+        var raw = ""; try { raw = String(java.ajax(u + "," + JSON.stringify({headers: h}))); } catch (e) { return {code:-1, msg:"网络错误"}; }
+        try { return JSON.parse(raw); } catch (e) { return {code:-2, msg:"返回异常"}; }
+    }
+    if (!token()) renew();
+    var j = load();
+    if (!j || j.code !== 200) { renew(); j = load(); }     // 403 自愈：续期后重试一次
+    if (!j || j.code !== 200) return "（正文获取失败：" + ((j && j.msg) || "未知错误") + "）";
+    var d = j.data || {}, html = String(d.contentHtml || "");
+    if (!html) return d.needBuy === true ? "（本章为VIP章节，请登录并订阅）" : "（本章暂无正文）";
+    var doc = org.jsoup.Jsoup.parse(html), ps = doc.select("p"), out = [];
+    for (var i = 0; i < ps.size(); i++) { var tx = String(ps.get(i).text()).trim(); if (tx) out.push(tx); }
+    return out.length ? out.join("\n") : doc.text();
+})()
+```
+
+要点：**先判 `code` 再重试**（不要靠异常）；`java.ajax` 的第 2 段参数必须是 `,{...}`（`AnalyzeUrl.paramPattern="\\s*,\\s*(?=\\{)"`）；`cookie.getCookie` 与 `java.ajax` 共用同一 CookieStore，所以 renew 后立刻能读到新 token。
+
+### 发现页：重新改回纯 SSR（不再赌令牌）
+
+- 分类：`/book/bookclass.html?c=N&page={{page}}`，**20 本/页**，`page=99` 返回 0 本 ⇒ 内容级终止，不写死页数上限。
+- 榜单：`/book/book_ranking.html?type=0(人气)/1(新书)/2(更新)/3(评论)`，**每榜固定 30 本**（`&page=` 被忽略，所以条目 URL 不能带 `{{page}}`，否则会反复拉同一页）。
+- 两种列表 DOM 不同：分类 `article.classBookCard`（`h3.classBookTitle / p.classBookAuthor / p.classBookMeta / a.classCoverCat / p.classBookChapter / p.classBookDesc`），榜单 `article.rankCard`（`h3.rankCardTitle / p.rankCardAuthor / p.rankCardMeta / a.rankCoverCat / p.rankCardDesc`，**没有最新章节**）。
+- `ruleExplore` 用**逗号并列选择器**一套规则吃两模板：`@css:article.classBookCard, article.rankCard`、`@css:h3.classBookTitle > a, h3.rankCardTitle > a@text`（Jsoup `select` 支持逗号，每个元素只会命中其一）。
+- 书架接口 `listBookShelfByPage` 是 JSON，和 HTML 列表不能共用一套 `ruleExplore`，v4 改成「📚 书架(网站)」按钮直接开站内页面，避免两套格式互斥。
+
+### 目录：卷标题每页重复，直接丢弃
+
+站点目录分页（100 章/页）**每页都会在 `ul#bookIndexList` 首部重复输出当前卷**（本书 13 页就 13 个「第一卷：默认」）。跨页 `java.put("sh_vol")` 去重实测无效（每页 @js 独立执行 + `baseUrl` 判定不稳），且本站卷名全是「正文卷 / 第一卷：默认」纯噪音 ⇒ **`li.catalogVolumeHeading` / 无 `<a>` 的 `li` 直接 `continue`**。1237→1236 章，首章正确，`isVolume` 规则保留但不再产出分卷。
+
+### 详情：简介是 SEO 套话，改接口取真简介
+
+`#bookIntro > p#bookDesc` 是「《书名》是作者创作的小说，本站提供…（展开/收起）」SEO 文案。真简介在 `GET /book/queryBookDetail/<bookId>`（同样需 token）的 `data.bookDesc`。`ruleBookInfo.intro` 用 `@js` 取接口，失败回退 `#bookDesc` 文本。`coverUrl` 详情页是相对路径 `/localPic/...`，搜索页才会自动绝对化 ⇒ 详情规则要手写 `##^/##https://book.washai.net/`。
+
+### 两个小坑
+
+- **`##正则##$1` 在字数上不生效**：`p.classBookMeta@text##·\s*([0-9.]+万字)##$1` 实测输出「连载中 85.61万字」（分组替换没生效，只吃掉了 `·`）。改用删除前缀式 `##^[^·]*·\s*` → `85.61万字`，更稳。
+- **目录第二页偶发解析出 0 章**（同本书重跑即恢复）：站点偶发返回异常页。`concurrentRate` 从 1/1500 调到 `3/1000`（够快又能压一下连续翻页），并补 `bookUrlPattern=https?://book\.washai\.net/book/\d+\.html` 防发现页空列表收幽灵书。
+
+### v4 交付验证
+
+| 项 | 结果 |
+|---|---|
+| `debug_source` 关键词「斗破」 | 搜索 9 本 → 详情（真简介 13 行）→ 目录 3 页 290 章（无重复分卷）→ 正文 2900+ 字 |
+| 关键词「剑来」 | 6 本 → 目录 13 页 1279 章 → 正文完整 |
+| `::`/分类 `?c=1&page=1` | 20 本，字段齐全 |
+| `::`/榜单 `?type=2` | 30 本，`lastChapter` 为空属正常 |
+| 坏 token 自愈 | 403 → renew → 200（app 内实测） |
+| `check_source` | 通过 1/1 |
+| `source_lint.py` | 静态门禁全通过（G6 两项已补） |
