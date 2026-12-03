@@ -386,3 +386,18 @@ return u||null;
 | 坏 token 自愈 | 403 → renew → 200（app 内实测） |
 | `check_source` | 通过 1/1 |
 | `source_lint.py` | 静态门禁全通过（G6 两项已补） |
+
+### 八之补充：E 版为什么还是「看不了」——双端必须同步更新
+
+用户报「还是看不了，浏览器能看」时，先分清**是哪个客户端**：
+
+- LAN 1122（LT）已更新，1125（**E 版**）里仍是旧 v2：`getBookSource?url=` 直接能看到 `ruleContent = div.readChapterAppendBody p@html`、`concurrentRate=1/1500` ⇒ E 版当然全文空白。
+- **同一 bookSourceUrl 在两个客户端各存一份，LAN 1122 保存不会同步到 1125**，必须分别 `POST /saveBookSource`。
+- E 版实测四步：`POST /saveBook`（加测试书）→ `GET /refreshToc?url=&origin=`（1236 章正常）→ `GET /getChapterList`（`$.text/$.href` 全部有值）→ `GET /getBookContent?url=&index=N`（正文完整，7820B）→ `POST /deleteBook` 清理测试书。
+
+E 版兼容改造（不破坏 LT）：
+
+1. **`ruleToc.chapterList` 必须返回 `new Packages.java.util.ArrayList()`**，每项 `JSON.stringify({text,href,vip})`，子字段改 `$.text` / `$.href` / `$.vip`。E 版 `AnalyzeRule.getElements` 没有 LT 的 NativeArray 分支，JS 数组直接 CCE → TocEmptyException。LT 对 JSON 字符串走 JsonPath，同样能取到。
+2. **正文 `baseUrl` 兜底**：旧书架章节的 `baseUrl` 可能是「书籍页」（只有 bookId 没有章节 id），正则不匹配会返回提示。补一段从 `result` 里 `readPageBootstrap` 的 `"book":{"id":...}` / `"bookIndex":{"id":...}` 反取 id。
+3. **有登录态就带 `Authorization` 头**（Cookie 里同名的 JWT），命令章节/需登录章节更稳；无登录态不影响免费章。
+4. 提示文案不要写「VIP/订阅」——这是免费站，用户明确「只需要登录、不需要订阅」；改成「需要登录后阅读，请到『我的』登录后重试」。
