@@ -239,3 +239,107 @@ var topRead = String(source.get('k') || '');     // → "104.21.91.188,172.67.17
 - [ ] 中文名写 `cache.put(k, v, 604800)` 缓存，二次进列表 0 耗时
 - [ ] jsLib 里没有 `source.` / `java.ajax` / `cache.` / `baseUrl`
 - [ ] 全部分类逐个实测首屏条数（不是只测第一个）
+
+---
+
+## 六、★最关键：`{{}}` 让动态凭证「每次请求时才求值」
+
+### 踩坑经过（务必读）
+
+第一版处理「exploreKinds 永久缓存」这个坑时，我的做法是：**把 dnsIp 从分类 URL 里彻底去掉**，改由 `ruleExplore.bookList` 在结果无效时用实时 IP 重放（自愈）。
+
+功能是能用的，但用户反馈：**「第一次使用时已经过了盾，但是搜索和打开发现列表还是会有那个 just a moment，也就是弹出人机验证。那个要重复好几次才能使用。」**
+
+原因很直白：裸 URL 先请求一次 → CF 按 TLS 指纹必然拦截 → 弹验证页；等自愈分支重放才成功。所以**每次进发现页/搜索都要先失败一次**。
+
+### 正解：`{{}}` 是每次构造请求时才求值的
+
+源码 `AnalyzeUrl.replaceKeyPageJs()`：
+
+```kotlin
+private fun replaceKeyPageJs() {
+    if (ruleUrl.contains("{{") && ruleUrl.contains("}}")) {
+        val analyze = RuleAnalyzer(ruleUrl)
+        val url = analyze.innerRule("{{", "}}") {
+            val jsEval = evalJS(it) ?: ""     // ← 每次构造 AnalyzeUrl 都重新求值
+            ...
+        }
+        if (url.isNotEmpty()) ruleUrl = url
+    }
+    page?.let { ... }                          // {{page}} 也是这里替换
+}
+```
+
+`AnalyzeUrl.evalJS` 的 bindings（**有 `source`**）：
+
+```kotlin
+bindings["java"] = this
+bindings["baseUrl"] = baseUrl
+bindings["cookie"] = CookieStore
+bindings["cache"] = CacheManager
+bindings["page"] = page
+bindings["key"] = key
+bindings["source"] = source        // ← 关键：{{}} 里能用 source.get
+bindings["result"] = result
+bindings["infoMap"] = infoMap
+```
+
+⇒ 把凭证写成 `{{source.get('xxx')}}` 放进 URL 选项，**缓存里存的是字面量，每次请求才求值**。
+
+### 落地写法
+
+```js
+// exploreUrl / searchUrl 的 @js 里
+var IPX="{{source.get('dthIpRaw')}}";          // 单引号！双引号会被转义成 \" 报错
+// ...保证 dthIpRaw 存在且新鲜...
+var OPT=',{"timeout":25000,"headers":{"Accept":"application/json"},"dnsIp":"'+IPX+'"}';
+return DTH_HOST+'/api/models/story?q={{key}}&page={{page}}&pageSize=20'+OPT;
+```
+
+缓存的分类 URL 长这样（`{{}}` 原样保留）：
+
+```
+https://site/api/models/story?sort=likes:desc&page={{page}}&pageSize=20,
+{"timeout":25000,"headers":{"Accept":"application/json"},"dnsIp":"{{source.get('dthIpRaw')}}"}
+```
+
+每次请求时的实际 URL（日志实锤）：
+
+```
+...&page=1&pageSize=20,{...,"dnsIp":"172.67.177.214,104.21.91.188"}
+```
+
+### 配套四件事（缺一不可）
+
+| # | 要点 | 不做的后果 |
+|---|---|---|
+| 1 | 另存**纯 IP 串**变量（如 `dthIpRaw`），供 `{{}}` 单表达式直取 | 要写 `JSON.parse(source.get('dthIp')).ip`，`{{}}` 里太脆 |
+| 2 | 规则里保留「该变量为空 → 同步 DoH 解析并写入」的兜底 | 全新安装首次求值时 `{{}}` 求值成空串 |
+| 3 | 给 IP 加 TTL（如 30 分钟），过期重解析并**同步刷新该变量** | IP 换了还在用旧的 → 15s 超时 |
+| 4 | DoH 全失败时用**硬编码 IP 兜底** | `dnsIp:""` 被 `setDnsIp` 归一成 null → 退回 OkHttp → 必被 CF 拦 |
+
+第 4 条源码依据：
+
+```kotlin
+fun setDnsIp(value: String?) {
+    dnsIp = if (value.isNullOrBlank()) null else value.trim()   // ← 空串 = null
+}
+```
+
+### 验证方法
+
+```js
+// 1) 清空 IP 缓存，模拟全新安装
+source.put('dthIpRaw',''); source.put('dthIp','');
+
+// 2) 求值 exploreUrl，确认它自动补齐
+JSON.parse(eval(source.exploreUrl.replace(/^@js:/,'')));   // 应返回分类数组
+source.get('dthIpRaw');                                     // 应已有 IP
+
+// 3) debug_source 走一次发现页/搜索，看日志里的 dnsIp 是否被替换成真实 IP
+//    且「≡获取成功」后没有出现挑战页
+```
+
+### 一句话总结
+
+> **凭证要「晚绑定」不要「早移除」。** `exploreKinds` 缓存的是 exploreUrl 的**求值结果**，而 `{{}}` 在**每次请求**才求值 —— 把凭证放进 `{{}}` 就同时拿到了「不固化」和「首次即生效」。
