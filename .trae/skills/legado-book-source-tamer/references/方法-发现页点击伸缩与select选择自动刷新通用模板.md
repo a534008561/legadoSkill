@@ -251,3 +251,66 @@ source.setVariable(JSON.stringify(c));
 - `references/方法-发现页select切换频道自动刷新UI的六种假象与真正根因.md`：select action 字符串类型与六种假象。
 - `references/方法-发现页per-kind动态URL绕exploreKinds缓存.md`：动态 host / 请求时求值。
 - `references/方法-禁漫天堂v2.6发现页全量榜单.md`：本模板在 jmtt v2.6~v2.12 的连续实战记录。
+
+---
+
+## 九、★★★261204 适用边界补正：本模板**不是万灵药**，纯 API 源上真机可能失效
+
+> 本节是对全文的**重要限制说明**，先看这里再照抄前面骨架。
+
+### 9.1 实测失败案例（哔哩轻小说 APP 接口源）
+
+站点：`https://api.readpai.com/phone/api/client/bilinovel/`（纯 JSON API、`exploreUrl` 走 `@js:BLN_explore()` 动态生成）。
+
+按本模板完整落地（`type:'button'` + `action:"BLN_toggleFold(java,'组名')"` + `blnOpen` 变量 + `java.refreshExplore()` + 函数放 jsLib），沙盒全部正确：
+
+- qjs 离线：46 → 59（展开排序）→ 46（收起）→ 113（展开标签），Toast 与 refreshExplore 均触发，首项 url 恒非空；
+- App `eval_js` 直调 `BLN_toggleFold(java,'排序')`：`callOk:true`，变量写入 `{"blnOpen":"排序:1"}`，回读 `BLN_isFolded(...)=false` 正确；
+- `check_source` 1/1。
+
+**但真机上用户连续两次报障**：
+
+1. 第一轮「点击没有反应」→ 定位为函数写在 `loginUrl`（已修，移入 jsLib）；
+2. 第二轮「**点击只有提示，实际没有展开，已经展开的，点击也没有收缩**」——Toast 正常弹出（证明 action JS 确实执行、变量确实写入），但 `refreshExplore()` 后列表**视觉上完全不变**。
+
+### 9.2 源码层已排除的原因
+
+| 环节 | 结论 |
+|---|---|
+| `BLN_toggleFold` 可见性 | ✅ 已在 jsLib（`typeof` 检查通过） |
+| `setVariable` / `getVariable` 通道 | ✅ 两者同走 `CacheManager["sourceVariable_<key>"]`（BaseSource.kt:331/344/356） |
+| `java.refreshExplore()` 存在性 | ✅ `SourceLoginJsExtensions.refreshExplore()` → `callbackRef.get()?.reUiView()` |
+| 发现页 callback 的 `reUiView` | ✅ `ExploreAdapter.upKindList` 里 `sourceUiCallback.reUiView { refreshExplore(item, exIndex, binding) }` |
+| `refreshExplore()` 实现 | ✅ `clearExploreKindsCache()` + `exploreKinds()` + `notifyItemChanged(position,false)` |
+
+链路每一环都有源码支撑，但真机仍不重绘。
+
+### 9.3 仍可能的原因（未证实，供后人参考）
+
+1. `notifyItemChanged(position, false)` 触发的 `convert()` 走 `sourceKinds[url]?.let{...}` 分支；若 `Coroutine.async` 的 `.onSuccess` 在 `exIndex` 已被 `compressExplore()` 重置后才回调，`exIndex == holder.layoutPosition` 判定失败 → 直接进 `else` 分支把 flexbox `gone()`；
+2. `exploreKindsMap`（`ConcurrentHashMap<String, List<ExploreKind>>`）是**进程级单例**，`clearExploreKindsCache()` 只删本 key，但如果同一 `md5(bookSourceUrl+exploreUrl)` 在别的路径被并发写入旧值，重求值可能读到旧缓存；
+3. `SharedJsScope.getScope(jsLib)` 的 Rhino 全局状态是否跨调用保留了旧的 `g` 数组（`BLN_exploreInner` 里 `var g=[]` 是局部变量，理论上不会，但共享 scope 的行为未完全验证）。
+
+### 9.4 结论与推荐做法
+
+> **在纯 API 书源（`exploreUrl` 走 `@js` 动态求值）上，不要默认认为「点击伸缩」真机可用。**
+> 沙盒通过（qjs / eval_js / check_source / debug_source）**都不能替代真机点按验证**。
+
+**优先级建议**：
+
+1. **首选：静态全展开普通列表**（无交互）。分组标题用 `url:''` 的纯文本行作视觉分隔，所有入口一次列全。用户滚动即可，零交互风险。
+2. 次选：`type:'select'` 下拉（框架自身写 `infoMap` + action 只 `refreshExplore()`，机制更简单，但仍需真机验证）。
+3. **最后才考虑** `type:'button'` 折叠。若采用，必须：
+   - 先做最小可行验证（只做 1 个分组、1 个按钮），真机点按确认列表真的变化，再铺开；
+   - 明确告知用户「若点击后列表不变，请改用静态列表版本」。
+
+### 9.5 本次最终处置
+
+用户拍板「算了，无法实现，就回退回原来的发现规则列表，清理干净代码」⇒ 已彻底移除折叠：
+
+- 删除 `BLN_openMap` / `BLN_isFolded` / `BLN_defOpen` / `BLN_toggleFold` / `BLN_foldAll`；
+- `BLN_explore()` 重写为纯普通列表：126 条目 = 12 个 `url:''` 分组标题 + 114 个带 url 入口，`type` 全部为 url，0 个 button；
+- 清理书源变量里的 `blnOpen` 键；
+- 成品 42.99KB，LT `check_source` 1/1，LT+E 双端发现/搜索/详情/目录/正文全链路全绿。
+
+**教训**：技能库里有可照抄的范式 ≠ 在该站点一定可用。范式只保证「写法正确」，不保证「宿主 App 的重绘链路在该源形态下能生效」。
