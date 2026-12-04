@@ -570,7 +570,7 @@ result = extract_content(html, '.book-title')
 - [examples/米游社每日签到_定时任务_v9g.json](examples/米游社每日签到_定时任务_v9g.json) — 米游社每日签到定时任务成品（AutoTask 格式：`id`/`cron`/`script`/`loginUrl`/`loginUi`/`loginCheckJs`）；技术要点见 [方法-米游社签到定时任务拆解](references/方法-米游社签到定时任务拆解.md)
 - [references/方法-光遇聚合书源架构拆解.md](references/方法-光遇聚合书源架构拆解.md) — 光遇聚合型书源架构详解(data:协议+云端代理+多源聚合)
 - [references/方法-APP接口聚合书源拆解.md](references/方法-APP接口聚合书源拆解.md) — s.wendulou.com(小小阅读/书香之家)多App聚合API书源：双层AES信封解密+换源聚合+动态分类发现页+子域推导+鉴权破坏性实验
-- [references/方法-APP登录挑战签名与令牌注入.md](references/方法-APP登录挑战签名与令牌注入.md) — 需登录的原生APP接口书源通用范式：challenge+MD5(拼接)proof 登录、putLoginHeader 自动注入令牌、BookSource变量只能整体读写、loginCheckJs必须留空、分页参数在query与body不一致、两级分卷isVolume、插图章图片在data.images[]、jv.ajax在source绑定下不可用
+- [references/方法-APP登录挑战签名与令牌注入.md](references/方法-APP登录挑战签名与令牌注入.md) — 需登录的原生APP接口书源通用范式：challenge+MD5(拼接)proof 登录、putLoginHeader 自动注入令牌、BookSource变量只能整体读写、loginCheckJs必须留空、分页参数在query与body不一致、两级分卷isVolume、插图章图片在data.images[]、jv.ajax在source绑定下不可用；成品 [examples/哔哩轻小说_APP接口api.readpai.com.json](examples/哔哩轻小说_APP接口api.readpai.com.json)（哔哩轻小说 1.9.6，42.99KB，发现页 126 条静态列表，LT check 1/1 + LT/E 双端全链路全绿）
 - [examples/小小阅读书香之家app_s.wendulou.com.md](examples/小小阅读书香之家app_s.wendulou.com.md) — 同上案例页(含成品JSON)
 - [references/方法-图床AES加密图片解密.md](references/方法-图床AES加密图片解密.md) — 图床全站AES加密图片解密通用方案：魔数探测定位法+LegadoTeam双钩子(imageDecode/coverDecodeJs)+密钥混淆提取套路+缓存中毒三层机制+?v=版本参数自愈
 
