@@ -187,3 +187,17 @@ if (u.indexOf(T) < 0) return '';
 ### 10. 多页图集首屏慢：不要 nextContentUrl 并发全抓
 
 上一版用 `nextContentUrl` 让 LT 并发抓 17 页，虽然最终 88 图齐全，但打开正文必须等全部页完成；首页第一个 88P 图集体感很慢。双版本改法：`nextContentUrl` 留空，`ruleContent` 只输出第 1 页 5 张图 + `data-total`/`data-url`；`injectJs` 用 `IntersectionObserver` 监听底部 sentinel（rootMargin 900px），进入视口时用 `ajaxAwait` 抓 `{id}_N.html`，追加图片后更新“正在加载第 N / total 页”提示，到底移除 sentinel。E 版同样有 preloadJs/ajaxAwait，因此双版本统一走滚动分页。WS 判据：两端内容页立刻返回 5 张图并带 `data-total="18"`，不再出现“获取正文下一页链接”。
+
+### 11. 261206 私房图库（sftuku.com）：旧源同步抓完 47 页导致正文慢
+
+> 成品：`/workspace/sftuku/私房图库_订阅源_LT.json`、`/workspace/sftuku/私房图_订阅源_E.json`。
+> 源地址 `http://www.sftuku.com/##@Mengteen`（LT 名称「👙私房图库」，E 名称「私房图」）。
+
+- 站点正文结构：gb2312；每页 `<div class='slide'><a ...><img src='http://pic.sftuku.com/photo/zwebp/...' loading='lazy' ...></a></div>` 约 5~7 张；分页 `<div class='pagelist'><a href='329972_2.html'>2</a>...<a href='329972_2.html'>下一页</a></div>`。
+- 旧源根因：`ruleContent` 里 `for (i=1; i<=maxpage; i++) java.ajax(urlt+'_'+i+'.html')` **同步抓完整本再 return**；首条文章实测 47 页，首屏必须等 47 次 HTML 请求完成。另有两个次生坑：`header.Referer` 误写成 `http://www.sfxzt.com/`（复制私房写真源遗留），HTML 还外链 bootcdn viewer.js + 新浪 jQuery，拖慢且易失败。
+- 修法（与 sfxzt 同源策略）：
+  1. `ruleContent` 只输出第 1 页：正则抓 `/photo/` 图片，`loading="eager"` 给前 2 张（首屏立即出图），其余 `loading="lazy" decoding="async"`；`data-total` 取自 pagelist 的 `_N.html` 最大值，`data-url` 写 baseUrl；`nextContentUrl` 保持空。
+  2. `preloadJs` 暴露 `window.ajaxAwait=ajaxAwait`；`injectJs` 用 `IntersectionObserver` 监听底部 sentinel，进入视口才 `ajaxAwait(noExt+'_'+N+'.html')`，抓到 `/photo/` 图片后 `loading="lazy"` 追加到 body，点击 sentinel 可手动重试。
+  3. `header.Referer` 改回 `http://www.sftuku.com/`；删掉 viewer/jQuery/backToTop/进度 toast，只留纯图片竖排。
+- ★新坑：`source_lint.py` 的 `js_bodies()` 假定 `ruleContent` 是 BookSource 的 dict，RSS 源里它是字符串，会直接 `AttributeError: 'str' object has no attribute 'items'`。**该脚本不能用于订阅源静态门禁**；RSS 改用 JSON 合法 + header JSON/no Accept-Encoding + `@js:` 前缀 + 无 `{{page}}` 字面量 + `node --check` + App eval_js/WS 实测。
+- 验证闭环：MCP `eval_js` 拿真实文章页执行新 `ruleContent`，输出 `data-total="4"` + 5 张图（前 2 eager / 后 3 lazy）；两端 LAN WS（1123/1126）首条文章 `data-total="47"`，正文日志只出现 1 次内容页请求、无「获取正文下一页链接」，首屏 HTML 仅 7 张图；`saveRssSources` 后两端逐字段回读一致。
