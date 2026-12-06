@@ -599,3 +599,11 @@ var url = interfaces[current][1];
 - **核心**: ①`player_data.url` 为 AES-256-CBC/ZeroPadding，明文 `data8,{u1},{u2},{ks},{ke}`，`u1/u2` 必须成对不可推导 ②播放页内联站点 `aes.js`+`pad.js` 用 CryptoJS 解密（E 版无 java 桥也能播） ③列表入口用 `/vod/type/id/{tid}/page/{page}.html`（`/show` 分页会重复） ④搜索页每片出现两次，按 `play/id/(\d+)` 去重 ⑤条目 `JSON.stringify` + 字段 `@js:` 解析，兼容 E 版 ⑥倍速最高 3x / CDN-M·CDN-T 双线路 / 连续播放 / 季数与剧集列表（点按钮才检索一次，避免风控）
 - **坑**: 剧集按钮用固定列宽 grid 会中文重叠（改 flex-wrap + 自动高度）；`java.ajax` 失败时把 `CronetUnavailableException` 栈当正文返回，用 `body.length>500` 判活会得到假延时（必须先黑名单排除错误栈）
 - **沉淀文档**: [方法-视频站订阅源自绘hls播放器与线路面板](../references/方法-视频站订阅源自绘hls播放器与线路面板.md)（§261206） · [方法-发布页线路轮换与登录界面测速选线](../references/方法-发布页线路轮换与登录界面测速选线.md)（§261206 假延时坑）
+
+### 33. 私房写真 🖼（www.sfxzt.com · IIS + gb2312 静态图集 + 4 镜像域名）
+- **文件**: [私房写真订阅源](./私房写真_sfxzt.com_订阅源.json)
+- **类型**: 订阅源（`type=0`，图片直铺，无播放器 UI）
+- **状态**: LT 1122 + E 1125 `/saveRssSources` 双端落库、回读字段 diff=0；WS 1123/1126 列表 164 条 + 正文首屏 5 图带 `data-total="18"` 全绿；MCP HTTP 日志确认图片子请求 200
+- **核心**: ①站点无 UA 直接 403，header 必须带浏览器 UA ②所有 `.php` 被 IIS 403（`search.php`/`index.php` 全挡）⇒ 搜索改走 `/chis/<拼音slug>/<page>.html` 标签页，内置 841 条中文标签映射 ③无正式发布页，同族域名池在 `http://js.sfxzt.com/js/dh.js` 的 `urltz` 数组，登录面板一键解析 + 12 线路按钮测速 ④镜像文章前缀各不相同（sfxzt `/shifnag/fnhtuxszm/`、swmzt `/si/tuwa/`、ftmeinv `/fei/tungirlm/`、gqtuku `/gaoqingxi/tupiankum/`），sortUrl 按当前线路切换
+- **坑**: ①**图床无 Referer 时所有 URL 都返回同一张 9KB 占位图**（md5 相同）⇒ header 加 `Referer` + `referrerpolicy="unsafe-url"`；`img.sfxzt.com` 还必须用 `q` 前缀文件名 ②`nextContentUrl` 并发抓 17 页会让首屏等很久 ⇒ 改 `ruleContent` 只出第 1 页 + `injectJs` 用 IntersectionObserver 滚动分页 ③E 版不执行 `nextContentUrl`（LT 执行） ④`@js` 规则里写 `{{page}}` 字面量会被当内嵌 JS 求值报 `page 未定义`，需用 `String.fromCharCode(123,123)` 拼
+- **沉淀文档**: [方法-订阅源动态线路与rel-next正文翻页](../references/方法-订阅源动态线路与rel-next正文翻页.md)（§四 261206 私房写真）

@@ -116,3 +116,74 @@ MCP debug_source 也只找 BookSource（订阅源 debug 报"未找到书源"）�
 5. 打开任一图集 → 应显示全本图片+meta行（作者/标签/日期/总张数）
 6. 登录面板 → 各按钮 Toast 提示、线路按钮显示延时、切换后重开发现页生效(如未生效：排序页菜单「清理排序缓存」）
 7. ⚠站点限频 60 req/min，勿高频刷新
+
+## 四、261206 私房写真（sfxzt.com）图集订阅源：E 版不跑 nextContentUrl + 模板字面量踩坑
+
+> 同类图集站（IIS + gb2312 + 静态分页 + 多镜像域名）修复要点。成品：`/workspace/sfxzt/私房写真_订阅源.json`。
+
+### 1. ★★E 版不执行 RSS 的 nextContentUrl，LT 版执行
+
+同一源、同一首条文章：
+
+| 版本 | WS 日志 | 正文输出 |
+|---|---|---|
+| LT (1123) | `┌获取正文下一页链接` → 17 个 URL → `◇并发解析正文,总页数:17` | 18 个 `<section class="sfx-pg">`、88 张图 |
+| E (1126) | 无「获取正文下一页链接」 | 只有第 1 页 5 张图 |
+
+- 结论：**不能把多页图集全押在 nextContentUrl 上**。双版本兼容必须再做一层兜底：
+  - `preloadJs` 写 `window.java=java;window.ajaxAwait=ajaxAwait;`（E 版 ReadRssActivity 同样有 `hasPreloadJs` 分支与 JS injection）；
+  - `ruleContent` 输出首段时带 `data-total="N"`；
+  - `injectJs` 检测 `sections.length < 2 && data-total > 1 && window.ajaxAwait` 时，按 `{id}_2.html …` 逐页 `ajaxAwait(url, 20000)`，正则抓 `/photo/` 图片后重建播放器。
+- 反例：把 17 页 `java.ajax` 串行塞进 `ruleContent` → LT WS 报 `java.io.InterruptedIOException: timeout`（60s），E 版 25s 才出首段。**规则层并发抓页只能靠 nextContentUrl，不能靠手写循环。**
+
+### 2. ★@js 规则里出现 `{{page}}` 字面量会炸
+
+`ruleNextPage` 中写 `u.indexOf('{{page}}')` → AnalyzeRule 的 `evalPattern` 会把字符串里的 `{{...}}` 当内嵌 JS 求值，`page` 未绑定 → `ReferenceError: page 未定义` / `在语句前面缺少 ";"`。
+修法：用字符码拼出模板 token：
+
+```js
+var T = String.fromCharCode(123,123) + 'page' + String.fromCharCode(125,125);
+if (u.indexOf(T) < 0) return '';
+```
+
+仅在 sortUrl / searchUrl 的**返回值**里写 `{{page}}`，规则源码正文不要出现该字面量。
+
+### 3. 无站内搜索的静态图库站
+
+- 该站所有 `.php` 均被 IIS 403（`search.php`/`index.php` 全挡），没有搜索接口。
+- 可行做法：`searchUrl` 用 `@js:` 把关键词映射到 `/chis/<拼音slug>/<page>.html`；从 `/photo/index.html` 抽 800+ 条「中文名→slug」映射，再补常用别名（黑丝→heisi 等）。**不主动压测搜索频率。**
+
+### 4. 同族域名清单藏在 JS 里
+
+`/dh/`、`/dh/index.html` 都是 404；真正域名池在 `http://js.sfxzt.com/js/dh.js` 的 `urltz[i]="sfxzt"` 数组（112 条）。发布页输入框默认填该 JS，登录面板正则抽取后生成线路按钮，测速把 ms 写进按钮文案。镜像站文章路径前缀不同：sfxzt `/shifnag/fnhtuxszm/`、swmzt `/si/tuwa/`、ftmeinv `/fei/tungirlm/`、gqtuku `/gaoqingxi/tupiankum/`，sortUrl 需按当前线路切换前缀。
+
+### 5. 图集站的「播放页」等价映射
+
+写真图集没有视频，自绘 HTML 阅读页按需求映射为：倍速按钮=幻灯片 1x/1.5x/2x/2.5x/3x；连续播放=勾选框；播放路线=图床域名（pic/img/镜像）切换并测速写 ms；季数=分类切换按钮；剧集列表=图集分页按钮+缩略图列表。
+
+### 6. 验证与保存
+
+- 双端 LAN WS：`ws://192.168.10.6:1123|1126/rssSourceDebug`，首帧 `{"tag":"http://www.sfxzt.com/"}`。LT 判据：列表 164 条 + 并发 17 页 + 正文 88 图；E 判据：首段含 `data-total="18"`（补齐交给 injectJs）。
+- MCP 的 `save_source/debug_source` 只认 BookSource；订阅源必须 LAN `POST /saveRssSources`（1122/1125，头 `x-legado-token`）+ `getRssSource?url=` 逐字段回读 diff。
+
+### 7. ★★图片 CDN 无 Referer 时所有 URL 都返回同一张占位图
+
+私房写真图集打开后「全部图显示同一张」不是规则抓取错：日志里 88 个 URL 全不同且 HTTP 200，但 `img src` 带了 `referrerpolicy="no-referrer"`，图床把无 Referer 的请求统一回落到同一张 9138B 占位 WEBP。对照：
+
+- 无 Referer：`http://pic.sfxzt.com/photo/zwebp/360423/124demjpy.jpg` → 9138B，任意文件名 md5 相同
+- 带 `-e http://www.sfxzt.com/` → 131698B / 98530B / 183286B…，md5 全不同，才是真图
+- `img.sfxzt.com` 还需要 **q 前缀文件名**：`q124demjpy.jpg`；不带 q 即使有 Referer 也返回同一张 8012B 占位图
+
+修法：source `header` 加 `Referer: http://www.sfxzt.com/`；正文 `<img>` 与 injectJs 的 stage/thumb/test image 一律 `referrerpolicy="unsafe-url"`；线路切换函数 `swapHost()` 在 img 图床自动补 q、在 pic 图床自动去 q。判据：curl 带 Referer 连续抓 5 个不同文件名，size/md5 必须全不同。
+
+### 8. 图片订阅源不要套视频播放器模板
+
+用户明确：写真/图集类订阅源只需把图片一张张从上往下直铺，不需要倍速、线路按钮、连续播放、季数切换、剧集列表等“播放页”UI。做法：`ruleContent` 只返回 `<img src=... referrerpolicy="unsafe-url">` 序列，`nextContentUrl` 负责 LT 并发分页，E 版用极简 `injectJs + ajaxAwait` 把剩余页图片 append 到 body，不创建任何可见控制条。此前的播放器模板应视为需求误读，公共注释也要同步删掉“图床线路按钮”等描述。
+
+### 9. 图片直铺源加原生懒加载
+
+纯图片订阅源不要自写 IntersectionObserver；在 `ruleContent` 的 `<img>` 与 E 版 `injectJs` 动态 append 的 `<img>` 上同时加 `loading="lazy" decoding="async"`，并用 `style="display:block;max-width:100%;width:auto;height:auto;margin:0 auto"` 保证竖排自适应。WS 验证属性存在即可，WebView 的懒加载由 Chromium 原生处理。
+
+### 10. 多页图集首屏慢：不要 nextContentUrl 并发全抓
+
+上一版用 `nextContentUrl` 让 LT 并发抓 17 页，虽然最终 88 图齐全，但打开正文必须等全部页完成；首页第一个 88P 图集体感很慢。双版本改法：`nextContentUrl` 留空，`ruleContent` 只输出第 1 页 5 张图 + `data-total`/`data-url`；`injectJs` 用 `IntersectionObserver` 监听底部 sentinel（rootMargin 900px），进入视口时用 `ajaxAwait` 抓 `{id}_N.html`，追加图片后更新“正在加载第 N / total 页”提示，到底移除 sentinel。E 版同样有 preloadJs/ajaxAwait，因此双版本统一走滚动分页。WS 判据：两端内容页立刻返回 5 张图并带 `data-total="18"`，不再出现“获取正文下一页链接”。
