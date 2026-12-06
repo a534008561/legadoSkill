@@ -264,6 +264,10 @@ button 🔄 刷新面板  HG_refresh()   // java.reLoginView(true)
 ## 11. 调试通道
 
 - LT：`/saveRssSources`（1122，body 数组）+ WS `1123 /rssSourceDebug`（首帧 `{"tag": sourceUrl}`）
+  - 握手子协议必须是两个：`legado` 与 `legado.token.<base64url(token)去=>`（本例 `legado.token.YTc4OTQ1NjM`），并同时带 `x-legado-token` 头；只带一个会 401/500。
+  - 保存后立刻连 WS 可能 500，等 4~6 秒重试；空字符串消息不要当关闭条件。
+  - 正文 HTML >32KB 时大帧可能丢，加小日志探针 `java.log('X15_RULECONTENT len='+out.length)` 验证，不要拿大 HTML 判断成败。
+  - 60KB+ 的源一律 LAN 字节级直传（`--data-binary @file`），不要手抄进 MCP 参数；MCP `save_source`/`debug_source` 只认 BookSource，对 RSS 会报「未找到书源」。
 - E：`1125` + WS `1126 /rssSourceDebug`
 - **E 的 WS 不推正文大帧**：日志会显示“内容页解析完成”但没有内容帧；正文校验以 LT WS 为准，E 只验列表。
 - MCP `eval_js` 不能直接绑定订阅源 → 想跑面板 JS，可临时用 LAN `/saveBookSource` 存一个 BookSource，
@@ -279,3 +283,72 @@ button 🔄 刷新面板  HG_refresh()   // java.reLoginView(true)
 5. 真机点按（面板/播放/全屏）留给用户确认
 
 - **延伸（261202）**：hls.js 默认走 WebView 网络；若 CDN 对 WebView RST 而 Legado OkHttp 可通，给 `Hls` 传自定义 `loader / pLoader / fLoader`：manifest 用 `java.ajax` 取文本，key/分片用 run 桥 `AnalyzeUrl.getByteArray()` + Base64 回传，见 `方法-WebView经run桥取二进制与hls.js自定义Loader.md`。
+
+---
+
+## 261206 接著更新：X15 短剧（MACCMS/STUI + AES 播放数据 + 10 镜像线路池）
+
+成品：`examples/X15短剧_x15niryray6be.com_订阅源.json`（63KB，type=0，LT 1122 / E 1125 双端落库 diff0，WS 1123/1126 列表 36 条 + 正文 33.5KB 全绿）。
+本节只记**前面章节没覆盖**的部分。
+
+### A. ★player_data.url 是 AES-256-CBC 密文，明文是「bucket 对」
+
+MACCMS dplayer 站点把播放地址藏进 `var player_data={...,"url":"<base64>"}`：
+
+- 算法：AES-256-CBC + ZeroPadding，key/iv 硬编码在 `/js/vod.js`：`9q4h7kt7skwsc9af1qmwy14jkfq2biab` / `6b3gslw69k6eazmw`
+- 明文格式：`data8,{u1},{u2},{ks},{ke}`（`data8` 是路径段，不一定变）
+- 真实地址：`https://cdn-m.asujp.com:59888/f/data8/{u1}/{u2}/play.m3u8?_KS={ks}&_KE={ke}`（备用 `cdn-t.asujp.com:59666`）
+- **`u1` 与 `u2` 必须成对**，实测 `FF9A64BF280536E2/0D35FADE413AB354` 可播、`954FE66DFF57B67A/0D35FADE413AB354` 404；`954FE66DFF57B67A/92B9EA8EEED18BE4` 可播、换另一 u1 又 404。⇒ 不能从封面 ID 推导 bucket，每集必须解自己的密文。
+- `nid>1` 的页面 `url` 常为空；同系列每集是独立 `id`（`/vod/play/id/{id}/sid/1/nid/1.html`），不是同 vod 的多 nid。
+
+### B. ★播放页 HTML 里不要用 java 桥解密，内联 CryptoJS
+
+`ruleContent` 输出的是 WebView 页面，E 版没有 `WebViewJsExtensions`、`java` 桥也不全，所以在模板里直接内联站点自己的 `aes.js`（CryptoJS）+ `pad.js`（ZeroPadding）最稳：
+
+```js
+var dec = CryptoJS.AES.decrypt(raw, CryptoJS.enc.Latin1.parse(key),
+          {iv: CryptoJS.enc.Latin1.parse(iv), mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.ZeroPadding});
+var plain = dec.toString(CryptoJS.enc.Utf8);
+```
+
+两个 js 文件用 Python 构建时 `</script` → `<\/script` 防御，然后以 base64 存进 `jsLib` 的 `X15_tpl()`，`ruleContent` 里 `java.base64Decode` 展开 + `split('__X15_DATA__').join(json)`。
+
+顺带记 LT `eval_js` 的桥差异（做 harness 时踩到）：
+- `java.createSymmetricCrypto('AES/CBC/ZeroPadding',key,iv).decryptStr(java.base64Decode(raw))` → `ArrayIndexOutOfBoundsException`
+- `java.aesDecodeToString(raw,key,'AES/CBC/ZeroPadding',iv)` ✅
+- `java.aesDecodeToString(raw,key,'AES/CBC/PKCS7Padding',iv)` 也出同样明文（尾部零填充被吞，逗号字段不受影响）
+
+### C. 列表分页入口选型（MACCMS 通用）
+
+- 可靠：`/index.php/vod/type/id/{tid}/page/{page}.html`（本站 1/2501 页，每页 36 条）
+- 不可靠：`/index.php/vod/show.html`、`/show/id/.../page/N.html` —— 实测是 Hot 120 条，page2/page3 内容重复
+- `index.php/ajax/suggest` 有数据但 `page/pg/p` 全无效，不能做分页搜索
+- 搜索：`/index.php/vod/search/page/{page}/wd/{encodeURI(key)}.html`；**结果页每片出现两次**（thumb + detail），按 `/vod/play/id/(\d+)/` 去重
+
+### D. 列表条目 JSON 字符串化（E 版兼容）
+
+`ruleArticles` 返回 `JSON.stringify(item)` 的数组，`ruleTitle/Link/Image/PubDate` 用 `@js: JSON.parse(String(result))` 取值。LT/E 双端实测同结果，避免 NativeObject 分支差异。
+
+### E. 季数/剧集列表「点才搜」
+
+本站同系列不同季是不同 `title`（`交换游戏` vs `交换游戏第二季`），且每集独立 id。为不触发风控，播放页**打开时不自动搜索**：
+- 默认剧集列表 = 正文页「为您推荐」里 seriesKey 相同的条目
+- 「加载完整剧集」「季数切换」按钮才发一次搜索，按 `seriesKey`（剥 EP/第N集/第N季/数字）+ `seasonNum` 分组
+
+### F. 剧集按钮文字重叠（CSS 回归）
+
+首版 `.epgrid` 用 `grid-template-columns:repeat(auto-fill,minmax(58px,1fr))` + `.chip{height:34px}`，中文长标题在窄格里不换行 ⇒ 文字互相覆盖。
+正解：`flex-wrap` + 自动高度：
+
+```css
+.chip{min-height:34px;padding:5px 10px;line-height:1.35;white-space:normal;word-break:break-word}
+.epgrid{display:flex;flex-wrap:wrap;gap:8px}
+.epgrid .chip{flex:0 1 auto;max-width:100%;height:auto}
+```
+
+规律：长度不可控的中文按钮不要用固定列宽 grid + 固定高度。
+
+### G. 发布页只给「最新網址：r387.cc」，且该域不可达
+
+`/dh/index.html` 静态只有一行 `最新網址：r387.cc`，动态 `dh.js` 只有广告，无镜像。`r387.cc` 与 `r387.cc:58015` 实测均失败。
+线路池改为：TLS 证书 SAN 里 30 个 `x15*.com` 域名 → 批量探活筛出 10 个可用 → 写进 `X15_DOMS` 作为内置默认；发布页解析到的新域再与内置池合并。

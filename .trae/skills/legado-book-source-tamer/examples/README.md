@@ -591,3 +591,11 @@ var url = interfaces[current][1];
 - **状态**: LT `check_source` 2/2（小说/漫画两种模式各 1/1）+ `debug_source` 双模式搜索/详情/目录/正文全绿；E 1125 `refreshToc` + `getBookContent` 双形态通过（书架 type 自动为 8/64）；E `/image` 实测漫画图 1080×2340、封面 400×866
 - **核心**: 登录面板「📖 小说模式 / 🖼 漫画模式」写 `mgBkMode` 并 `source.refreshExplore()` 清发现缓存，`exploreUrl=@js:MG_bkExplore(source)` 按模式返回 12 个分类；`searchUrl` 也随 `bs={{MG_bkMode(source)}}` 联动；`book.type` 在 `ruleBookInfo.init` 与 `ruleToc.chapterList` 两处重设；发布页三层发现 + AES 接口 + `imageDecode` 双通道同前
 - **沉淀文档**: [方法-发布页targetUrl三层发现与AES-HLS签名短剧订阅源-mg1050](../references/方法-发布页targetUrl三层发现与AES-HLS签名短剧订阅源-mg1050.md)（§12 单源双模式） · [方法-单源多模式切换书源制作](../references/方法-单源多模式切换书源制作.md)
+
+### 32. X15 短剧 🎬（x15niryray6be.com:58015 · MACCMS/STUI + AES 播放数据 + 10 镜像线路池）
+- **文件**: [X15短剧订阅源](./X15短剧_x15niryray6be.com_订阅源.json)
+- **类型**: 订阅源（`type=0` 自绘 HTML5 播放器），发布页 `https://x15niryray6be.com:58015/dh/index.html`
+- **状态**: LT 1122 + E 1125 `/saveRssSource` 双端落库、回读字段 diff=0（E 仅忽略 `enableReadRecord`）；WS 1123/1126 列表 36 条 + 正文 33.5KB 全绿；MCP `eval_js` harness 复核分类 page1/page2 各 36 条、搜索 50 条、AES 解密正确
+- **核心**: ①`player_data.url` 为 AES-256-CBC/ZeroPadding，明文 `data8,{u1},{u2},{ks},{ke}`，`u1/u2` 必须成对不可推导 ②播放页内联站点 `aes.js`+`pad.js` 用 CryptoJS 解密（E 版无 java 桥也能播） ③列表入口用 `/vod/type/id/{tid}/page/{page}.html`（`/show` 分页会重复） ④搜索页每片出现两次，按 `play/id/(\d+)` 去重 ⑤条目 `JSON.stringify` + 字段 `@js:` 解析，兼容 E 版 ⑥倍速最高 3x / CDN-M·CDN-T 双线路 / 连续播放 / 季数与剧集列表（点按钮才检索一次，避免风控）
+- **坑**: 剧集按钮用固定列宽 grid 会中文重叠（改 flex-wrap + 自动高度）；`java.ajax` 失败时把 `CronetUnavailableException` 栈当正文返回，用 `body.length>500` 判活会得到假延时（必须先黑名单排除错误栈）
+- **沉淀文档**: [方法-视频站订阅源自绘hls播放器与线路面板](../references/方法-视频站订阅源自绘hls播放器与线路面板.md)（§261206） · [方法-发布页线路轮换与登录界面测速选线](../references/方法-发布页线路轮换与登录界面测速选线.md)（§261206 假延时坑）
