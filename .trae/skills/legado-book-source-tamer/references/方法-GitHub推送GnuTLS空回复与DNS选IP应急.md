@@ -112,3 +112,113 @@ GitHub API 偶发 `URLError` 时，对每个 POST/PATCH 做 5～6 次指数退�
 - 第一次推送：临时 `/etc/hosts` 指向 `20.205.243.166`，fetch + rebase + push 成功，先把 800小说网文件源和两篇经验文档推上去。
 - 第二次推送：同一 IP 再次失效，git push 仍报 `Empty reply from server`；改用 GitHub API 创建 blob/tree/commit 并更新 `main`，复刻出的 commit SHA 与本地 `f087ac4...` 完全一致。
 - 结果：本地与远端 HEAD 一致，四个目标文件（800小说网文件源 + 三篇经验文档）已落到仓库 `.trae/skills/legado-book-source-tamer/` 对应目录。
+
+---
+
+## 261207 复现：`github.com:443` 完全不可达，纯 API 兜底 + 本地复刻 commit 对齐 SHA
+
+### 现象（与首轮不同，注意区分）
+
+```
+$ git push https://<token>@github.com/a534008561/legadoSkill.git main
+fatal: unable to access 'https://github.com/a534008561/legadoSkill.git/':
+       Failed to connect to github.com port 443 after 31326 ms: Couldn't connect to server
+```
+
+- **不是** `GnuTLS recv error` / `Empty reply`，而是**连接超时**（连 TCP 都没建起来）；
+- `curl https://api.github.com/zen` → **HTTP/2 200**，API 完全正常；
+- `getent hosts github.com` → `20.6.7.17`（该 IP 不可达）；
+- 尝试 `-c http.extraHeader="AUTHORIZATION: basic <base64>"` 仍然超时 —— **认证头救不了连不上的 IP**；
+- 本轮连「`/etc/hosts` 换 IP」都没试成功（`20.205.243.166` 同样超时）。
+
+★ 判据：**只要 `api.github.com` 通而 `github.com:443` 不通，就直接走 API，别在 git 协议上耗时间。**
+
+### 纯 API 推送脚本要点（本轮实测可跑通）
+
+```python
+# 1. 取远端 HEAD（tree 与 commit 都要）
+remote = GET /repos/{repo}/commits/main
+remote_sha  = remote["sha"]
+remote_tree = remote["commit"]["tree"]["sha"]
+
+# 2. 本地变更文件列表 —— 必须用 -z，中文路径否则带引号和 \xxx 转义
+raw  = subprocess.check_output(["git","diff","--name-only","-z",remote_sha,local_sha])
+diff = [x.decode() for x in raw.split(b"\x00") if x]
+
+# 3. 逐个上传 blob（git show 的路径参数要传 bytes）
+content = subprocess.check_output(["git","show", f"{local_sha}:{f}".encode()])
+blob = POST /repos/{repo}/git/blobs {"content":b64(content),"encoding":"base64"}
+
+# 4. 建 tree，base_tree 必须用【远端】tree，否则会丢掉远端已有提交
+tree = POST /repos/{repo}/git/trees {"base_tree": remote_tree, "tree": entries}
+
+# 5. 复刻 commit —— 时间必须是 ISO 8601，不能直接塞 git 的 "1796661120 +0000"
+commit = POST /repos/{repo}/git/commits {
+    "message": msg, "tree": tree["sha"], "parents": [remote_sha],
+    "author": {"name":..,"email":..,"date":"2026-12-07T16:32:00+00:00"},
+    "committer": {...}
+}
+
+# 6. 更新分支
+PATCH /repos/{repo}/git/refs/heads/main {"sha": commit["sha"]}
+```
+
+### ★★ 两个必踩的坑（本轮新增）
+
+**坑 1：`git diff --name-only` 对中文路径会输出带引号的转义形式**
+
+```
+".trae/skills/.../examples/\347\254\224\350\266\243\351\230\201APP_....json"
+```
+
+直接拿去 `git show "<sha>:<该串>"` 会报 `path does not exist`。
+**解法**：`git diff --name-only -z`，按 `\x00` 切分，得到原始 UTF-8 路径；
+`git show` 的参数也要 `.encode()` 成 bytes。
+
+**坑 2：commit 的 author/committer `date` 必须是 ISO 8601，否则 422**
+
+git 对象里是 `author Name <mail> 1796661120 +0000`（Unix 秒 + 时区），
+GitHub API 要的是 `"2026-12-07T16:32:00+00:00"`。直接透传 → **HTTP 422 Unprocessable Entity**。
+
+```python
+from datetime import datetime, timezone, timedelta
+ts, tz = s.split("> ")[1].split(" ")          # "1796661120" "+0000"
+sign = 1 if tz[0]=="+" else -1
+off  = timedelta(hours=int(tz[1:3]), minutes=int(tz[3:5])) * sign
+date = datetime.fromtimestamp(int(ts), tz=timezone(off)).isoformat()
+```
+
+### ★★ 推送后让本地 SHA 与远端对齐（否则永远显示 ahead 1）
+
+API 建出来的 commit SHA 与本地不同（即使 tree 一致，时区/序列化差异也会导致不同）。
+`github.com` 不通 ⇒ `git fetch` 也失败 ⇒ `git update-ref refs/remotes/origin/main <sha>` 会报
+`trying to write ref ... with nonexistent object`。
+
+**正解：用 `git commit-tree` 在本地复刻出同一个对象**（不联网、纯本地哈希计算）：
+
+```bash
+export GIT_AUTHOR_NAME=... GIT_AUTHOR_EMAIL=...
+export GIT_COMMITTER_NAME=... GIT_COMMITTER_EMAIL=...
+export GIT_AUTHOR_DATE="1796661120 +0000" GIT_COMMITTER_DATE="1796661120 +0000"
+
+MSG=$(git log -1 --pretty=%B <local_sha>)
+NEW=$(printf '%s' "$MSG" | git commit-tree <tree_sha> -p <remote_sha>)
+# NEW 会与远端 API 返回的 commit SHA 完全一致（本轮 43134a24...）
+
+git reset --soft "$NEW"
+git update-ref refs/remotes/origin/main "$NEW"
+```
+
+★ 关键：**tree / parent / message / author+committer（含时间戳）四项全同 ⇒ SHA 必同**。
+只要这四项对齐，本地复刻出来的 SHA 就和远端 API 建的一模一样，`git status` 立即变成干净的
+`## main...origin/main`，不需要联网 fetch。
+
+### 本轮结果
+
+```
+远端 HEAD(推送前) 93bc961
+推送后          43134a2  （API 建 commit）
+本地复刻        43134a2  （commit-tree，SHA 完全一致）
+git status      ## main...origin/main   ← 无 ahead/behind
+文件校验        书源 49854B / 文档 65781B，sha256 与远端逐字节一致
+```
