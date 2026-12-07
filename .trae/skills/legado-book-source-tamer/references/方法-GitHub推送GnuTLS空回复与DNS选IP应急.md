@@ -94,8 +94,21 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
   | cmp - <local-file>
 ```
 
+## API 兜底时保持本地/远端 SHA 一致
+
+若第二次推送时 IP 又失效，可走 API。关键是**复刻本地已有 commit**，否则远端会生成新 SHA，本地还要额外对齐：
+
+1. `git rev-parse <local>^{tree}` 取本地 tree；`git cat-file commit <local>` 取 author/committer/时间戳与 message。
+2. 远端 `base_tree` 用远端 HEAD 的 tree；新增/修改文件只上传对应 blob。
+3. 创建 tree 时应得到与本地完全相同的 tree SHA。
+4. 创建 commit 时逐项填入相同 `message`、`author`、`committer`（含 ISO 8601 时间戳）、`parents=[远端HEAD]`，得到的 commit SHA 就等于本地 SHA。
+5. `PATCH /git/refs/heads/main` 后本地无需 fetch，只需 `git update-ref refs/remotes/origin/main <sha>` 即可消除 ahead 状态。
+
+GitHub API 偶发 `URLError` 时，对每个 POST/PATCH 做 5～6 次指数退避重试即可；blob 已创建可复用其 SHA，不必重复上传。
+
 ## 本轮结论
 
 - 根因：DNS 把 `github.com` 解析到不可达 IP，`api.github.com` 正常。
-- 修复：临时 `/etc/hosts` 指向可达 IP，fetch + rebase + push，随后恢复 hosts。
-- 结果：本地与远端 HEAD 一致，三个目标文件（800小说网文件源 + 两篇经验文档）已落到仓库 `.trae/skills/legado-book-source-tamer/` 对应目录。
+- 第一次推送：临时 `/etc/hosts` 指向 `20.205.243.166`，fetch + rebase + push 成功，先把 800小说网文件源和两篇经验文档推上去。
+- 第二次推送：同一 IP 再次失效，git push 仍报 `Empty reply from server`；改用 GitHub API 创建 blob/tree/commit 并更新 `main`，复刻出的 commit SHA 与本地 `f087ac4...` 完全一致。
+- 结果：本地与远端 HEAD 一致，四个目标文件（800小说网文件源 + 三篇经验文档）已落到仓库 `.trae/skills/legado-book-source-tamer/` 对应目录。
