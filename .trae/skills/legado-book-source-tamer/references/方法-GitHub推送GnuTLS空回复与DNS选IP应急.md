@@ -222,3 +222,117 @@ git update-ref refs/remotes/origin/main "$NEW"
 git status      ## main...origin/main   ← 无 ahead/behind
 文件校验        书源 49854B / 文档 65781B，sha256 与远端逐字节一致
 ```
+
+---
+
+## 261208 复现：远端 HEAD 与本地「同名不同 SHA」，`reset --hard` 还会吃掉工作区
+
+### 现象
+
+`github.com:443` 依旧连接超时（`Failed to connect to github.com port 443 after 31480 ms`），
+`api.github.com` 正常，于是按本文方案走纯 API。但这次多踩了两个坑：
+
+```
+远端 HEAD : e81cabdb…（2026-12-07T16:36:35Z，message 与本地 f2eca71 完全相同）
+本地 HEAD : f2eca71…
+```
+
+**提交信息一模一样、SHA 却不同** —— 因为上一轮也是 API 建的 commit，
+本地那次 `commit-tree` 复刻时**没有完全对齐**，于是同一个「逻辑提交」在两处存了两个对象。
+
+直接后果：`git diff --name-only <remote_sha> <local_sha>` 报
+`fatal: bad object e81cabdb…`（本地根本没有这个对象），整个 API 推送脚本第一步就断。
+
+### 坑 1：先比对 tree，再决定要不要「补对象」
+
+```python
+remote = GET /repos/{repo}/commits/main
+remote_tree = remote["commit"]["tree"]["sha"]
+# 本地同名逻辑提交的 tree
+local_tree = git rev-parse <local_sha>^{tree}
+```
+
+本轮两者都是 `43979ea1…` ⇒ **内容完全等价，只差 commit 对象**。
+这种情况不要 `git pull` / `git fetch`（网络不通），直接用 `commit-tree` 把远端那个对象**在本地造出来**：
+
+```bash
+export GIT_AUTHOR_NAME=... GIT_AUTHOR_EMAIL=...
+export GIT_COMMITTER_NAME=... GIT_COMMITTER_EMAIL=...
+export GIT_AUTHOR_DATE="<远端 author date 的 epoch> +0000"
+export GIT_COMMITTER_DATE="<远端 committer date 的 epoch> +0000"
+
+# ★ 关键：message 必须与远端 API 收到的完全一致（含末尾换行与否）
+git cat-file commit <local_sha> | sed '1,/^$/d' > /tmp/msg.txt
+
+NEW=$(git commit-tree <tree_sha> -p <remote_parent_sha> < /tmp/msg.txt)
+# NEW == 远端 HEAD 的 SHA ⇒ 本地已有该对象
+git update-ref refs/remotes/origin/main "$NEW"
+git reset --hard "$NEW"
+```
+
+复刻成功即得到与远端**逐位相同**的 SHA（本轮 `e81cabdb…`），`git status` 立刻变干净。
+
+### 坑 2：`git reset --hard` 会清空工作区，务必先备份
+
+本轮先 `git add` 了 5 个文件，随后为了对齐远端执行 `git reset --hard <remote_sha>`，
+**未提交的改动全部丢失**（`A` 状态的新文件直接消失）。
+好在本地技能目录 `/skills/...` 里还留着一份完整副本，才没有重做。
+
+正确顺序：
+
+```bash
+# ① 先把工作区改动打成 patch 或复制出去
+git diff --cached > /tmp/wip.patch          # 已 add 的
+git status --porcelain | grep '^??'         # 未跟踪文件单独记下来
+
+# ② 再做对齐
+git update-ref refs/remotes/origin/main "$NEW"
+git reset --hard "$NEW"
+
+# ③ 恢复
+git apply /tmp/wip.patch
+```
+
+或者更稳的做法：**对齐完成后再重新生成改动**（本轮就是从 `/skills` 目录复制回来的）。
+
+### 坑 3：commit message 末尾换行会让 SHA 对不上
+
+第一次复刻失败，就是因为我用 `msg.rstrip('\n')` 提交给 API，而本地对象里带着末尾换行：
+
+```
+commit-tree（带 \n） : a8eac50…   ← 本地原对象
+commit-tree（去 \n） : 9d865b9…   ← 远端 API 建的对象
+```
+
+⇒ **API 传什么 message，本地就必须用一模一样的字节复刻**。
+用 `git cat-file commit <sha> | sed '1,/^$/d'` 取原始 message 最保险，
+但要注意 `sed` 会保留末尾换行，而 Python `rstrip('\n')` 会去掉 —— **两边必须统一**。
+
+### 坑 4：时间戳算错是最隐蔽的失败原因
+
+本轮先写了 `GIT_AUTHOR_DATE="1796725374 +0000"`（凭感觉填的），复刻出来 `a0266e0e…` 不匹配。
+正确做法是**从远端 API 返回的 ISO 时间反算 epoch**：
+
+```python
+from datetime import datetime, timezone
+epoch = int(datetime.fromisoformat(remote_date.replace('Z','+00:00')).timestamp())
+```
+
+`2026-12-08T09:42:54Z` → `1796722974`（不是 1796725374，差 40 分钟就完全不同）。
+
+### 本轮完整校验
+
+```
+远端 e81cabd tree == 本地 f2eca71 tree   ✅ 43979ea1…（证明内容等价）
+本地复刻 e81cabd                         ✅ SHA 逐位一致
+API 建 commit                            9d865b9…
+本地 commit-tree 复刻                    9d865b9…  ✅ 一致
+git status                               ## main...origin/main  ← 无 ahead/behind
+5 个文件三处校验（远端 / 仓库 / 本地技能目录） sha256 全部相同
+```
+
+### 一句话总结
+
+> **同名不同 SHA 时先比 tree：tree 相同就只需在本地 `commit-tree` 造出那个对象，不要 fetch。**
+> **`commit-tree` 复刻必须逐字节对齐 message（含末尾换行）与时间戳（从 ISO 反算 epoch），
+> 任一字节不同 SHA 就不同；且对齐前一定先备份工作区，`reset --hard` 会吃掉未提交改动。**
