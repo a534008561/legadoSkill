@@ -607,3 +607,14 @@ var url = interfaces[current][1];
 - **核心**: ①站点无 UA 直接 403，header 必须带浏览器 UA ②所有 `.php` 被 IIS 403（`search.php`/`index.php` 全挡）⇒ 搜索改走 `/chis/<拼音slug>/<page>.html` 标签页，内置 841 条中文标签映射 ③无正式发布页，同族域名池在 `http://js.sfxzt.com/js/dh.js` 的 `urltz` 数组，登录面板一键解析 + 12 线路按钮测速 ④镜像文章前缀各不相同（sfxzt `/shifnag/fnhtuxszm/`、swmzt `/si/tuwa/`、ftmeinv `/fei/tungirlm/`、gqtuku `/gaoqingxi/tupiankum/`），sortUrl 按当前线路切换
 - **坑**: ①**图床无 Referer 时所有 URL 都返回同一张 9KB 占位图**（md5 相同）⇒ header 加 `Referer` + `referrerpolicy="unsafe-url"`；`img.sfxzt.com` 还必须用 `q` 前缀文件名 ②`nextContentUrl` 并发抓 17 页会让首屏等很久 ⇒ 改 `ruleContent` 只出第 1 页 + `injectJs` 用 IntersectionObserver 滚动分页 ③E 版不执行 `nextContentUrl`（LT 执行） ④`@js` 规则里写 `{{page}}` 字面量会被当内嵌 JS 求值报 `page 未定义`，需用 `String.fromCharCode(123,123)` 拼
 - **沉淀文档**: [方法-订阅源动态线路与rel-next正文翻页](../references/方法-订阅源动态线路与rel-next正文翻页.md)（§四 261206 私房写真）
+
+### 34. 越南 · Dịch Tiếng Hoa 🇻🇳（dichtienghoa.net · v11 双版本同源故障修复 / dnsIp 从解药变毒药）
+- **文件**: [越南_Dich Tieng Hoa.json](./越南_Dich%20Tieng%20Hoa.json) · [案例说明](./越南_Dich%20Tieng%20Hoa.md)
+- **类型**: 书源（`bookSourceType=0`），Nuxt3 SSR + Cloudflare，纯 `/api/models/*` JSON API
+- **状态**: v11（261208）LT MCP `debug_source` 搜索/详情/目录/正文全绿（1210 章）；E 1126 WS 全链路通过；双端 LAN 1122/1125 保存回读一致；`check_source` 1/1
+- **报障**: E 版「详情页提示本站该书暂无章节，但目录有、正文能读」+「部分书名是越南文」；LT 版「过盾后列表全空，日志 `列表解析失败 head=Just a moment`」
+- **根因**: 旧版把 `dnsIp`（走 Cronet 绕 CF TLS 指纹）铺到全部 7 条链路；261208 实测该前提已失效——**裸请求 10/10 通过、加 dnsIp 8/8 被 `Just a moment` 拦**（7 个接口逐一对照全 7/7 全绿 vs 7/7 全红）。`dnsIp` 走 Cronet 会绕过 OkHttp 的 CookieJar 注入，`cf_clearance`/`_csrfToken` 丢失 ⇒ 无票新连接 ⇒ 必挑战
+- **四现象一根源**: ①LT 列表空 = `bookList` 自愈分支用 dnsIp 重放，把能成功的请求改成挑战页 ②E 书名越文 = 主列表被拦、只有 `ajaxAll` 补中文名那条支路（恰好没带 dnsIp）活着 ③E 谎报无章节 = 详情 init 带 dnsIp 被拦 ⇒ `det` 空 ⇒ `Number(x)||0` 变成 0 ④目录正常 = 走了缓存
+- **修法**: ①全部规则删 `dnsIp`，URL 选项只留 `Accept`，凭证头统一走 `source.header`（移动 UA + Accept-Language + Origin + Referer + x-csrf-token，避免 addHeader 重复头）②详情改三态，`chapN=-1` 作「接口失败」哨兵，与「站点真 0 章」分流 ③`bookList` 自愈反转成「同 URL 原样重试 2 次」，失败按 CF 拦 / 接口异常写日志 ④保留 `DTH_wx()` WebView 通道兜底
+- **实测门槛**: 移动 UA 是硬门槛（mobileUA→JSON / desktopUA→CF / noUA→CF / curlUA→CF）；列表接口一律不返回 `titleChinese`，只有详情有（20/20），用 `ajaxAll` 并发补查 + `cache dthN_<id>` 7 天
+- **沉淀文档**: [方法-反爬绕过手段的AB对照与失效前提探针](../references/方法-反爬绕过手段的AB对照与失效前提探针.md) · [方法-dnsIp绕过CF的TLS指纹拦截](../references/方法-dnsIp绕过CF的TLS指纹拦截.md)（§重大修订 261208 推翻原结论）
