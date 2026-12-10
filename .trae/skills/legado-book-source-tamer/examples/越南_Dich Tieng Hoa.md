@@ -1,13 +1,14 @@
-# 越南 · Dịch Tiếng Hoa（dichtienghoa.net）— v11 双版本同源故障修复
+# 越南 · Dịch Tiếng Hoa（dichtienghoa.net）— v12 WebView 页内 XHR 通道修复
 
 | 项 | 值 |
 |---|---|
-| 书源文件 | `越南_Dich Tieng Hoa.json`（**v11 / 261208**，≈54 KB） |
+| 书源文件 | `越南_Dich Tieng Hoa.json`（**v12 / 261210**，≈56 KB） |
 | 站点 | 越南站 · 中文小说机翻/人工译（Nuxt3 SSR + Cloudflare） |
 | 数据形态 | `/api/models/*` JSON API；列表不返回中文名，详情才有 |
 | 书源特征 | 纯 API 源 · 三语切换 · 目录换源 · 正文自动重抓 · CF 过盾面板 |
 | 方法论 | [方法-反爬绕过手段的AB对照与失效前提探针](../references/方法-反爬绕过手段的AB对照与失效前提探针.md) |
-| 历史结论 | [方法-dnsIp绕过CF的TLS指纹拦截](../references/方法-dnsIp绕过CF的TLS指纹拦截.md)（**其结论已被 v11 推翻**，见该文末「重大修订」） |
+| 历史结论 | [方法-dnsIp绕过CF的TLS指纹拦截](../references/方法-dnsIp绕过CF的TLS指纹拦截.md)（其 dnsIp 结论已被 v11 推翻） |
+| v12 方法论 | [方法-cf_clearance在但OkHttp仍403的WebView页内XHR通道](../references/方法-cf_clearance在但OkHttp仍403的WebView页内XHR通道.md) |
 
 ---
 
@@ -206,3 +207,51 @@ if(!o||!o.data){
 2. **旧结论要带失效前提一起存**，并给出探针代码；否则前提一变，全线崩塌且症状发散。
 3. **接口失败绝不能落到默认值 0**，否则会把网络故障谎报成业务状态。
 4. **双版本表现不同时，先查「哪一行走了不同分支」**，再怀疑底层；本次差异只是一次 `indexOf` 的结果。
+
+---
+
+## 八、v12（261210）：cf_clearance 在，OkHttp 仍 403
+
+### 8.1 报障
+
+登录面板「🛡 一键过盾」后，内置浏览器已经能打开站点首页；返回后搜索/发现列表仍为空，日志仍是 `Just a moment`。
+
+### 8.2 实测矩阵（应用内 eval_js，同一书源身份）
+
+| 通道 | 结果 |
+|---|---|
+| OkHttp + 书源 header（移动 UA/Origin/Referer/x-csrf-token） | **403 `Just a moment`** |
+| OkHttp + `java.getWebViewUA()` | **403 `Just a moment`** |
+| OkHttp + 桌面 Chrome UA | **403 `Just a moment`** |
+| WebView 直接打开 API URL | 403 `API access forbidden from public`（站点门禁） |
+| **WebView 首页/`robots.txt` 页内同源 XHR** | **200 JSON** ✅ |
+| 同上，XHR 不带 `x-csrf-token`（详情/目录） | 403 `Invalid CSRF token` |
+
+**根因**：CF 把 `cf_clearance` 绑定到 WebView 的 TLS/浏览器指纹；OkHttp 复用不了这张票。v11 的“点一键过盾后 OkHttp 直通”在当前站点失效。
+
+### 8.3 v12 修法
+
+1. 所有 API 规则改为 `api()`：**OkHttp 优先 → 失败自动走 `WX()`**。
+2. `WX()`：`java.ajax(HOST+'/robots.txt', {webView:true, webViewDelayTime:300, webJs:...})`，页内同步 XHR，批量请求，返回 `status|responseText` 数组。
+3. 引导页用 `/robots.txt`（比首页快约 1s）；`_csrfToken` 从 `java.getCookie` 读出后**内联**进 `webJs`，不依赖页面脚本。
+4. 成功一次后写 `source.put('dthWvTs', now)`；30 分钟内优先 WebView，减少无效 OkHttp；30 分钟后自动再试 OkHttp。
+5. 列表中文名补查改成**一次 WX 批量 11 个详情 XHR**（`ajaxAll` 并发在 CF 下全 403）。
+6. 登录面板：`DTH_check` 分别报告 OkHttp / WebView；`DTH_pass` 过盾后打真实 API 复测，不再用首页 HTML 判断成功。
+
+### 8.4 双端结果
+
+| 版本 | 搜索 | 发现 | 详情 | 目录 | 正文 |
+|---|---|---|---|---|---|
+| LegadoTeam（MCP debug） | 20 条 | 20 条 | 1210 章 | 1210 章 / 5 次请求 | ✅ 中文正文 |
+| Legado-E（WS 1126） | 20 条 | — | — | 1210 章 | ✅ 中文正文 |
+
+- 双端 LAN 1122/1125 保存并回读 md5 一致。
+- 搜索 20 条约 8s（站点搜索接口本身 5~9s）；中文名补查 11 本约 14s（站点详情接口慢）。
+- 发现页 20 条约 0.8s（该次 OkHttp 直通）。
+
+### 8.5 可复用结论
+
+1. **有 `cf_clearance` ≠ OkHttp 能用**；必须打一个真实 API 看 JSON，不能看首页。
+2. **WebView 直接导航 API 不行**，必须同源页内 XHR（带 Referer + `x-csrf-token`）。
+3. **`/robots.txt` 可作轻量引导页**，但 CSRF token 要内联。
+4. 所有规则统一 `api()` 兜底，避免只修搜索、详情/目录/正文继续 403。

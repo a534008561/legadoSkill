@@ -583,3 +583,26 @@ LT 与 E 在这里的差异不是「网络栈不同」，而是：
 > **若裸请求（移动 UA + Origin/Referer）就能通，`dnsIp` 就是纯副作用，必须删掉；**
 > **只有确认「裸请求必被拦、dnsIp 必能过」时，才按上半部分的老方案使用。**
 > **并且：接口失败绝不能落到默认值 0，否则会谎报业务状态。**
+
+---
+
+## 十八、【261210 追加】dnsIp 之外的新分型：票在，OkHttp 仍 403
+
+dichtienghoa v12 实测出现第三种状态，**不属于本文讨论的「TLS 指纹拦 OkHttp」**：
+
+| 观察 | 结论 |
+|---|---|
+| CookieStore 有 `cf_clearance` | 票确实拿到了 |
+| OkHttp 带票请求 API | 仍 403 `Just a moment` |
+| 换 WebView UA / 桌面 UA | 仍 403 |
+| 同一 Cookie 在系统 WebView 页内同源 XHR | **200 JSON** |
+
+⇒ CF 把票绑定到了 **WebView 的 TLS/浏览器指纹**；OkHttp 复用不了这张票。  
+⇒ 这时 `dnsIp` 不是解药也不是毒药，**完全无关**；正确通道是 **WebView 页内 XHR**。  
+详见 [`方法-cf_clearance在但OkHttp仍403的WebView页内XHR通道.md`](方法-cf_clearance在但OkHttp仍403的WebView页内XHR通道.md)。
+
+**排查顺序更新**：
+1. 先看 `cf_clearance` 是否存在；
+2. 在就再打一个真实 API，看 OkHttp 是否仍 403；
+3. 仍 403 就测 WebView 页内 XHR；
+4. WebView 能 200 ⇒ 直接上 WebView 通道，不要再折腾 dnsIp / UA / 换域名。
