@@ -57,3 +57,13 @@ K1 E V2 面板字段 → fromJsonArray 失败面板空白 / K2 body 属性方法
 - **解法=双键空间镜像**：①按钮 action（有 java）`kjvUse(jv,host)` 里 `java.put('kj_host',host)`（规则层生效）+ `source.put('kjv_host',host)`（显示镜像）；②kjvRows（有 source 无 java）从 `source.get('kjv_host')` 读当前线路显示，兜底 KJ_DEFAULT_HOST；③测速结果 res/note 也全存 source（kjv_ping_map/kjv_ping/kjv_best），kjvRows 从 source 读。测速本身 kjlPing 在 action 环境跑（有 java），不受影响。
 - **通用铁律**：V1 动态迁移时，先确认原源的状态键空间（java.get/put 还是 source.get/put）。若规则层用 java 键空间 → 生成函数必须走 source 镜像，action 双写；若规则层用 source 键空间（多数书源）→ 生成函数与 action 都直接 source.get/put 即可。
 - **E版订阅源 LAN 落库**：`POST http://192.168.10.2:1125/saveRssSource` + `x-legado-token` + `--data-binary @compact.json`；回读 `GET /getRssSources`（全量，3492条较大但单次~几十MB可行）比对。书源落库 `/saveBookSource`，单源回读 `GET /getBookSource?url=<urlencoded>`（响应包在 `{data:...}`）。⚠️`GET /getBookSources` 全量书源会把 E 版 web 服务打崩（Empty reply / 端口临时关闭），回读单源务必用 getBookSource?url=。
+
+## 补充（261213，人人书库）：loginUi 的显示字段是 `name`，不是 `title`
+
+- 症状：登录面板里「状态 / 线路1 / 线路2」有文字（它们用 `viewName` 动态求值），其余按钮**全部空白**。
+- 原因：Legado 登录 UI（V1 JSON 数组）每个条目的显示名是 **`name`**；写成 `title` 时按钮没有任何文字。
+- 修法：全部改成 `{"name":"发布页","type":"text"}`、`{"name":"从发布页获取线路","type":"button","action":"RR_fetchPub(java)"}`；
+  需要动态文字时仍用 `viewName:"RR_label()"`，它会覆盖 `name` 的显示。
+- 文本输入框（`type:"text"`）的值**按 `name` 作为 key 保存**：登录面板 action 环境用 `jv.get('发布页')`，
+  正式登录用 `source.getLoginInfoMap().get('发布页')`。所以读取时必须用同一个中文 key，
+  不要再自定义 `key` 字段（不生效），`hint` 也不生效（输入框提示就是 `name` 本身）。
