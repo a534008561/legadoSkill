@@ -248,3 +248,46 @@ var bid=String(o.id||o.book_id||'');
 `/workspace/wenlou.json`（34.9 KB，jsLib 21.8 KB）。
 双端 LAN 1122/1125 `saveBookSource` 落库，`getBookSource` 回读 27 字段 md5 全一致（`56820b6cf933`）。
 LT `check_source` 1/1 通过；LT `debug_source` 搜索/详情/目录/正文/发现全绿；E 版 `/getChapterList` 2198 章、`/getBookContent` 正文解密正常。
+
+---
+
+## 8. 附：本次落库与推送踩的两个工具坑（非站点问题）
+
+### 8.1 `git diff --name-status` 会把中文路径八进制转义
+
+纯 API 推送脚本用 `git diff --name-status` 拿文件列表时，中文路径变成：
+
+```
+A  ".trae/skills/.../examples/\346\226\207\346\245\274_com.wlwenlou.app.json"
+```
+
+直接当 `path` 传给 `/git/trees` ⇒ `GitRPC::BadObjectState` (422)。
+
+正解（两处都要改）：
+
+```bash
+git -c core.quotepath=false diff --name-status -z <base> <head>
+```
+
+Python 侧按 `\x00` 切分，成对取 `(status, path)`：
+
+```python
+toks=[t.decode('utf-8') for t in out.split(b'\x00') if t]
+entries=[(toks[i],toks[i+1]) for i in range(0,len(toks)-1,2)]
+```
+
+### 8.2 纯 API 建出的 commit SHA 与本地 `commit-tree` 复刻不一致
+
+本次远端 commit `271a4013`，本地用相同 tree/parent/author/committer/时间戳/消息复刻出 `951a48e3`，三者（含消息末尾有无换行、1 个还是 2 个换行）全试过仍不匹配。已知这是 GitHub API 建 commit 时的服务端序列化差异，**不影响交付**：
+
+- 远端 `main` 已正确指向新 commit，文件内容经 `/contents/{path}?ref=main` 逐个核对（size + sha 一致）；
+- 本地分支用 `git update-ref refs/heads/main <远端sha>` 或直接本地再 `commit` 一次，让工作区变干净即可；
+- **不要**为追求 SHA 一致去 `git reset --hard`（会吃掉工作区）。
+
+验证远端内容到位的可靠方式（不依赖 SHA 复刻）：
+
+```bash
+curl -s -H "Authorization: token $TOK" \
+  "https://api.github.com/repos/$OWNER/$REPO/contents/$ENCODED_PATH?ref=main" \
+  | jq -r '.size, .sha'
+```
