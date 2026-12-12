@@ -282,3 +282,15 @@ return m ? m[1] : "";
 ---
 
 *本文源码引用均来自 LegadoTeam 官方源码（AnalyzeUrl.kt、AnalyzeRule.kt、BookContent.kt、BookList.kt、BookChapterList.kt、NetworkUtils.kt、CheckSourceService.kt、AppPattern.kt、BaseSource.kt），实验数据来自 2026-10-24 App 内 MCP + LAN Web 服务实测。*
+
+## 补充（261213，人人书库 LT 实测，反转本文一条旧结论）
+
+- **`kind.url` 的 `@js:` 在 LT 261213 实测是可见 jsLib / java / source 的**：人人书库发现页 45 个 kind 全部写成
+  `@js:'https://...?'+...+',{"headers":'+RR_headers(java,source,'/v1/books')+'}'`，
+  `check_source` 1/1、`::@js:'...'` 全链路（20 本 → 详情 → 目录 1325 章 → 正文）通过。
+- 与本文 §SKILL 索引里「kind.url 的 @js 不能调用 jsLib（java.ajax 不存在）」冲突：旧结论来自哔咔 v83，
+  **以目标端实测为准**；若某端（尤其 E 版）发现页报 `RR_* is not defined`，再退回「kind.url 内联自包含签名」。
+- 另一个独立坑：把 `{{fn()}}` 放进 URL 的 `,{"headers":...}` option 里，`check_source` 的发现校验只替换
+  `{{page}}`、会吞掉 option 内的模板 ⇒ 请求裸奔（抓包无签名头）→ 403 → check 报「发现失效」，但 `debug_source` 正常。
+  解法＝整条 kind.url 用 `@js:` 返回「URL + option」字符串（`{{page}}` 留给框架后替换），详见
+  [[方法-发现页@js项URL签名头与check发现失效]]。
