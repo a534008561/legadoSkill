@@ -269,3 +269,63 @@ java.webViewGetOverrideUrl(html, url, js, overrideUrlRegex, cacheFirst=false, de
    本次先看到 update 路径 `rowView.text=viewName?:name`（原样显示）误判"去引号"，实际 init 路径才是首次渲染逻辑。
 3. （通道 B 专属提醒）字段规则不要写 `@js:JSON.parse(result).xx` 这种对条目对象做 JSON.parse 的写法——
    条目是 NativeObject 时 `JSON.parse` 隐式 toString 报错；统一用 §11-1 的 JSON 字符串条目协议。
+## 12 【261212 修正】"32 hex keyPrefix 永远解不出来"的边界收敛（城通网盘反例）
+
+> 本章修正 §2「★判活铁律」中过于绝对的表述。触发案例：城通网盘 `api.ctfile.com` 分享页人机验证。
+> 详见 [方法-静态JSON索引站书源与ALTCHA的WebCrypto求解及网盘限速边界](方法-静态JSON索引站书源与ALTCHA的WebCrypto求解及网盘限速边界.md)。
+
+### 12.1 反例实测
+
+城通下发的挑战与 §2 描述的 deny-by-design 特征**完全一致**（32 hex = 16 字节 keyPrefix），
+但**稳定可解**：
+
+```
+algorithm : PBKDF2/SHA-256
+cost      : 1200
+keyLength : 32
+keyPrefix : 548c758a9ea6ca2de9c0f6acff734ed0   ← 32 hex = 16 bytes
+求解结果  : counter = 7377   耗时 6316ms（CPython 单线程）
+```
+
+⇒ 「32 hex ⇒ 永远解不出」**不成立**。§2 的该条应理解为「**多数** deny-by-design 站会这样做」，而非判据本身。
+
+### 12.2 真正的判据：实测扫描，而不是数前缀位数
+
+16 字节全字节匹配需要 2^128 次尝试，理论上确实解不出。
+但 ALTCHA 的匹配是「派生密钥的 **hex 串以 keyPrefix 开头**」，而**站点自己把 counter 藏在小区间里**
+（城通实测样本：2097 / 7377 / 7997 / 5995，量级 1e3~1e5）。
+
+**⇒ 可解性 = 「站点把 counter 放在多小的区间」×「你的求解速度」，与 keyPrefix 位数无必然关系。**
+
+正确判活流程：
+
+1. 取一个真实挑战；
+2. 扫 1e5 个 counter（WebView 内约 80 秒）；
+3. 命中 ⇒ 可解，写求解器；扫满仍不命中 ⇒ 才是 deny-by-design，换 WebView 通道。
+
+### 12.3 但求解**仍然只能**在 WebView 里做
+
+同一个 PBKDF2（cost=1200）在不同实现的耗时：
+
+| 实现 | 每候选 | 解一个挑战 |
+|---|---|---|
+| Rhino 手写 Java `Mac` 循环 | 173ms | ≈14 分钟 ❌ |
+| Rhino 纯 JS SHA-256 | 更慢 | ❌ |
+| **WebView + `crypto.subtle`** | **0.8ms** | **1.3~5 秒** ✅ |
+
+⇒ **§4「必须走 WebView 通道」的结论不变**，只是理由从「解不出」变成「解得太慢」。
+
+### 12.4 两个新增硬坑
+
+- **`java.webViewGetSource` 取不到 Promise 结果**：js 求值在页面加载后立即执行一次，
+  `crypto.subtle` 的 Promise 还没 resolve，只能拿到 `"PENDING"`。
+  必须把结果写进 `window.__R`，并把 `delayTime` 设到**超过最长求解时间**（本例 26000ms）。
+- **payload 结构错一个字段就 423**：必须是
+  `{challenge:{parameters,signature}, solution:{counter,derivedKey,time}}`，
+  照抄 `altcha-3.5.0` 组件的 `Qn()` 输出。只传 `{algorithm,challenge:keyPrefix,number,salt,signature}` → `captcha_invalid`。
+
+### 12.5 顺带：过盾产物可能可跨资源复用
+
+城通过 PoW 后下发的 `access_pass` **不绑定单文件**——A 书的 pass 可直接请求 B 书（实测 200）。
+⇒ 过盾后优先缓存这类会话凭证（24h），别每本书重算 PoW。
+（而 `altcha_token` 是一次性的，复用即 `captcha_expired`。）

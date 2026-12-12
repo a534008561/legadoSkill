@@ -89,3 +89,25 @@ E 版 LAN WS（HTTP 端口 + 1，如 1125 → 1126）的 `/bookSourceDebug` 在�
 
 - [[方法-AEGIS-ALTCHA验证与WebView通道书源]]（双通道总纲：被动拦截式 + 主动预取式）
 - [[书源规则易错点]]（nextTocUrl 字段名坑）
+
+## 6 【261212 补】§1 判据修正：32 hex 前缀 ≠ 不可解
+
+> 本章修正 §1「验证页 challenge 的 keyPrefix 若长达 32 hex，是 deny-by-design…别写 PoW 求解器」的绝对化表述。
+> 反例：城通网盘 `api.ctfile.com`（32 hex 前缀，稳定可解，counter=7377）。
+> 详见 [方法-静态JSON索引站书源与ALTCHA的WebCrypto求解及网盘限速边界](方法-静态JSON索引站书源与ALTCHA的WebCrypto求解及网盘限速边界.md)。
+
+- **判据应改为实测**：取真实挑战 → 在 WebView 内扫 1e5 个 counter → 命中则可解；
+  扫满不命中才是 deny-by-design。**不要靠数 keyPrefix 位数下结论。**
+- **"必须走 WebView"仍然成立**，但理由变了：不是"解不出"，而是"Rhino 里 173ms/候选 太慢，
+  WebView 的 `crypto.subtle` 只要 0.8ms/候选"（差 200 倍）。
+- 新增两坑：
+  1. `java.webViewGetSource` 的 js 在页面加载后**立即求值一次**，Promise 拿不到 →
+     结果写 `window.__R`，`delayTime` 给到超过最长求解时间（本例 26000ms），否则只拿到 `"PENDING"`。
+  2. 提交 payload 必须是 `{challenge:{parameters,signature},solution:{counter,derivedKey,time}}`，
+     缺字段即 `423 captcha_invalid`。
+- 过盾产物若为**跨资源可复用的会话凭证**（如城通 `access_pass`，A 书的 pass 可直接请求 B 书），
+  务必缓存（24h）避免每本重算 PoW；一次性 `token` 不可复用。
+
+## 7 关联（续）
+
+- [[方法-静态JSON索引站书源与ALTCHA的WebCrypto求解及网盘限速边界]]（静态索引站架构 + WebCrypto 求解器 + 网盘限速边界）
