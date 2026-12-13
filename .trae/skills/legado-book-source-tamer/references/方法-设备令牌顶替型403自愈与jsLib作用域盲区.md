@@ -295,3 +295,129 @@ ruleContent.content  : RR_get(java, '/v1/book/{id}/chapter/{cid}', '', source, 0
 - 服务端若对 did 做黑名单（而非仅覆盖 token），自愈会无限 403 → 需要换 did。本源做法：`RR_register` 失败时保持原 did，不自动换（避免把正常设备号刷成黑名单），由用户在登录面板手动重置；
 - VIP 章节（`is_vip=1`）正文可能返回空 `content`，源内已做兜底提示文案，不要误判为规则错；
 - 搜索单字（如「斗」）服务端返回 `total=0`，2 字起才正常，属于站点行为，不要改规则。
+
+---
+
+## 9 ★★★ 源码级结论：`source.setVariable` 不随书源导出（多用户不会互相顶号）
+
+> 261214 追加。用户提问「很多人用这个源会不会互相顶号」，源码查证后给出确定答案。
+> 依据：LegadoTeam/legado 官方源码 `BookSource.kt`、`BaseSource.kt`、`CacheManager.kt`。
+
+### 9.1 结论速查
+
+| 问题 | 答案 | 依据 |
+|---|---|---|
+| 多人导入同一书源，会共用同一个 did 吗？ | **不会**，各自独立随机生成 | 见 9.2 |
+| 会不会把别人顶下线？ | **正常不会** | 见 9.2 |
+| 什么情况会？ | 恢复**同一份备份**、或手动抄 variable 给别人 | 见 9.4 |
+| 过期/被顶掉会自动痊愈吗？ | **会**，403 自愈重注册 | §3 |
+
+### 9.2 源码证据链（三处，缺一不可）
+
+**证据① `BookSource` 数据类里没有 `variable` 字段**
+
+```kotlin
+// app/src/main/java/io/legado/app/data/entities/BookSource.kt
+data class BookSource(
+    @PrimaryKey var bookSourceUrl: String = "",
+    var bookSourceName: String = "",
+    ...
+    // 自定义变量说明  ← 注意：只有「说明文本」，没有变量本体
+    var variableComment: String? = null,
+    ...
+) : Parcelable, BaseSource
+```
+
+整个 357 行的 `BookSource.kt` 里，`variable` 只以 `variableComment` 出现，**不存在 `var variable: String?`**。
+
+**证据② `setVariable` 写的是本地缓存，不是实体字段**
+
+```kotlin
+// app/src/main/java/io/legado/app/data/entities/BaseSource.kt
+fun setVariable(variable: String?) {
+    if (variable != null) {
+        CacheManager.put("sourceVariable_${getKey()}", variable)
+    } else {
+        CacheManager.delete("sourceVariable_${getKey()}")
+    }
+}
+
+@JavascriptInterface
+fun getVariable(): String {
+    return CacheManager.get("sourceVariable_${getKey()}") ?: ""
+}
+```
+
+**证据③ `CacheManager` 落的是本机 Room 数据库**
+
+```kotlin
+// app/src/main/java/io/legado/app/help/CacheManager.kt
+fun put(key: String, value: Any, saveTime: Int = 0) {
+    ...
+    val cache = Cache(key, valueStr, deadline)
+    appDb.cacheDao.insert(cache)   // ← 本机 DB 的 cache 表
+    ...
+}
+```
+
+### 9.3 为什么这就证明「不跨用户」
+
+导出书源走的是：
+
+```kotlin
+// BookSourceImport.kt
+val originalJson = GSON.toJson(source)   // 只序列化 BookSource 实体
+```
+
+`GSON.toJson(BookSource)` 只能序列化 `BookSource` 数据类的成员属性。
+`variable` 不在其中（证据①），它存在 `cache` 表里（证据②③）。
+
+⇒ **导出 JSON 里没有 did/token。别人导入后 `rr_did` 为空 → 首次使用各自 `RR_uuid()` 随机生成 → did 天然隔离。**
+
+★ 顺带纠正一个常见误解：
+`get_source`（MCP）返回的 JSON 里确实看不到 `variable`，但这**不能**作为判据——
+`get_source` 返回的是书源规则字段，本来就不含缓存。
+真正的判据是**数据类里有没有该字段**，必须查源码。
+
+### 9.4 唯一会互踢的真实场景
+
+| 场景 | 是否互踢 | 说明 |
+|---|---|---|
+| 两人各自导入书源 | ❌ 不会 | did 各自随机 |
+| 同一人两台设备各自导入 | ❌ 不会 | 同上 |
+| 同一人两台设备**恢复同一备份文件** | ⚠️ **会** | 备份含 cache 表，did 跟过去，两台设备抢同一个 did |
+| 有人把「书源变量」内容抄给别人 | ⚠️ 会 | 需刻意操作，且该值不在导出 JSON 里 |
+| 同一设备内多线程并发 | ❌ 不会（最终一致） | 见 §3 并发保护 |
+
+★ 备份恢复是**唯一实际会踩到的场景**。如果用户抱怨「换了新手机后频繁设备未授权」，
+优先怀疑「用了旧手机的备份恢复」，处置：清空书源变量让 did 重新随机（见 9.5）。
+
+### 9.5 给用户的处置入口（建议写进书源注释）
+
+```js
+// 清空设备身份，重新随机 did（解决「恢复旧备份导致互踢」）
+source.setVariable('');
+```
+
+或书源登录面板加一个「重置设备身份」按钮：
+
+```js
+function RR_reset(jv){
+  source.setVariable('');
+  jv.toast('设备身份已重置，下次请求将自动重新注册');
+  jv.reLoginView(false);
+}
+```
+
+### 9.6 排查顺序修正
+
+原 §7 第 8 步之后补充：
+
+9. 若用户报「多人使用互相顶号」→ **先按 §9 查是不是备份恢复**，不要急着改规则；
+   源码级结论是「正常多用户不互踢」，改规则解决不了备份恢复问题，只能清变量。
+
+### 9.7 一句话总结
+
+> **`source.setVariable` 是「本机缓存」，不是「书源字段」——
+> 它跟着设备走，不跟着书源 JSON 走。
+> 所以多人共用一个书源是安全的；只有「共用备份」才会共用 did。**
