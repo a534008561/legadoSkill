@@ -42,3 +42,101 @@
 - **修复**：searchUrl 改为绝对 URL（`h=source.getVariable()||主站; h+'/search/'+encodeURIComponent(k)`）；loginCheckJs 弹**搜索页**而非 baseUrl，并加 try/catch + 回包洁净度校验，失败自动切 `.net` 并种 `nginx_waf_passed=1`
 - **验证**：node 四分支仿真全绿；LT 端 MCP 实测搜索16本→详情→目录→正文全链路通过；E 端代码与规则回读一致
 - **261029 三修（最终形态）**：改用**镜像透明兜底**——loginCheckJs 检测到 CF 时先 `cookie.setCookie(net,'nginx_waf_passed=1')` 再 `java.connect(net+'/search/'+kw)`，用镜像结果直接返回（`java.connect` 返回真 StrResponse、`checkRedirect` 不换源、bookUrl 相对路径自动跟随镜像域名）；镜像也不可用才弹搜索页过盾；仍失败仅 toast 提示。同时 `searchUrl` 的 webView 通道**只在 CF 主站开启**（实测土盾站走 webView 只得 0 结果），`bookUrlPattern` 扩为 `xiguashuwu2?\.(?:com|net)`。LT 实测：都市 100 本、清和 16 本，详情/目录/正文全链路通过
+
+---
+
+# 【v4 · 261214 全量体检重写】站点整站换域名 + 自建JS盾
+
+> 本章接着上面的 v3 继续更新（同书源覆盖旧源，不新建文档）。成品：[西瓜书屋_xiguashuwu.net_v4.json](./西瓜书屋_xiguashuwu.net_v4.json) ｜ 经验：references/方法-站点整站换域名与自建JS盾五坑-西瓜书屋v4.md
+
+## 站点情报（2026-12-14 实测，与 v3 相比全部变化）
+
+| 线路 | v3 状态（261029） | v4 实测（261214） |
+|---|---|---|
+| `www.xiguashuwu2.com` | 主站，CF managed challenge | **已失效**：302 永久跳 `www.xiguashuwu7.com` |
+| `www.xiguashuwu7.com` | 不存在 | **新站**，挂站点自建混淆 JS 盾（`/_guard/delay_jump.js`），首访拦成 **58 字节壳页** |
+| `www.xiguashuwu.net` | 备用，土盾 `nginx_waf_passed=1` | ✅ **完全免验证**（清空 cookie 后仍 200 直出，土盾已撤） |
+| `www.xiguashuwu.com` | 备用，http 土盾 | ✅ 301 → `.net`，内容同源 |
+
+- `.net` 与 `.com` **内容与后端完全一致**（同 book id / 同更新时间 / 同 20 条列表），现役只有这两条可用
+- 7.com 的盾会下发 `guard` / `_ok2_`（96 字节二进制签名）/ `guardret` / `_err`，**由混淆 JS 现算，纯 HTTP 栈无法复刻** ⇒ 只能「过一次真浏览器长期有效」或直接换站
+- ★ 关键反直觉：`java.ajax` 打 2.com 拿到 58 字节壳页，但 **`java.connect` 打同一个 2.com 却能跟随 302 + 带 CookieStore 里的 `_ok2_` 拿到 8622 字节真实正文** ⇒ 判断站点死活不能只看 curl/ajaх 的壳页
+
+## v4 修复的 5 个实测缺陷
+
+1. **域名整体迁移**：`bookSourceUrl` 改 `https://www.xiguashuwu.net`；`searchUrl` 按 `source.getVariable()` 拼**绝对 URL**（搜索/发现入口 baseUrl 恒为 bookSourceUrl，相对路径会让切站变量失效）
+2. **旧域名书籍无法迁移（最隐蔽）**：详情/目录/正文阶段 `baseUrl` 恒为 `bookSourceUrl`（`WebBook.kt` 源码实锤），用 baseUrl 判域名永远无效 ⇒ 改用 `result.url()` 取真实请求地址，命中旧域名时**同路径换新域名重取**
+3. **目录分页三形态 + 单页自环**：第1页是真实 href `/book/1/catalog/2.html`；中间页是 `javascript:runbookjump/gobookjump('id','页')`；单页书是 `javascript:gotochapterjump('id','1')` **页码指向自身** ⇒ 旧 `text.下一页@href` 会自环或取到 javascript 串
+4. **乱序正文丢字**：旧版在 UpWz 分支按内容跳过广告块，但 slots 下标用的是块序号 i，跳过会**整体错位**（`/book/6/1_2.html` 实测丢 22 字：868→846）
+5. **广告用数字 HTML 实体隐藏**（`&#104;&#116;&#116;...`），纯文本正则抓不到；另「本章节暂未购买」占位页会把广告墙吐给用户
+
+## v4 关键规则片段
+
+**目录 nextTocUrl（内容级边界 + 双形态）**
+```js
+@js:(function(){
+var h=String(result||'');
+var tot=h.match(/\(第<span>(\d+)<\/span>\/<span>(\d+)<\/span>页\)/);
+var cur=tot?parseInt(tot[1],10):1, all=tot?parseInt(tot[2],10):1;
+if(cur>=all){return null;}                       // ★ 先按页内文字判边界，越界页显示(第2/1页)也成立
+var m=h.match(/<a href="([^"]+)" id="next">下一页<\/a>/);
+if(!m){return null;}
+var u=m[1];
+if(u.indexOf('javascript')===0){
+  var g=u.match(/\(\s*'?(\d+)'?\s*,\s*'?(\d+)'?\s*\)/);
+  if(!g){return null;}
+  var pg=parseInt(g[2],10);
+  if(!(pg>cur)){return null;}                     // ★ 页码必须严格递增，杜绝自环
+  return hb+'/book/'+g[1]+'/catalog/'+pg+'.html';
+}
+return u;                                         // 第1页真实链接
+})()
+```
+
+**loginCheckJs 旧域名救援（`result.url()` 而非 baseUrl）**
+```js
+function urlOf(x){var u='';try{u=String(x.url?(typeof x.url==='function'?x.url():x.url):'')}catch(e){u=''}return u;}
+var ru=urlOf(result);
+var isOldDomain=ru.indexOf('xiguashuwu2.com')>=0;
+var path=ru.replace(/^https?:\/\/[^\/]+/,'');     // 取路径，同路径换域名重取
+if(isOldDomain){
+  var hosts=['https://www.xiguashuwu.net','https://www.xiguashuwu.com'];
+  for(var m=0;m<hosts.length;m++){
+    try{ var r4=java.connect(hosts[m]+path);
+      if(good(bodyOf(r4))){ source.setVariable(hosts[m]); return r4; } }catch(e){}
+  }
+  return result;  // 兜底不崩
+}
+```
+
+**正文乱序还原（不跳块 + 负下标防护）**
+```js
+for(var i=0;i<blocks.length;i++){
+  var v=parseInt(nums[i],10);
+  if(isNaN(v)){continue;}
+  var kk=v-Math.ceil((i+1)%code);
+  if(kk<0){continue;}          // ★ 负下标防护
+  slots[kk]=blocks[i];         // ★ 不在这里跳广告块，统一放文本层清理
+}
+```
+
+## 实测结果（MCP debug_source 全链路）
+
+| 环节 | 结果 |
+|---|---|
+| 搜索「清和」/「修仙」 | 16 本 / 100 本 ✓ |
+| 详情（普通 / VIP带图标 / 排行带名次） | 书名·作者·分类·封面·简介·最新章节·目录链接 全对 ✓ |
+| 目录 | 7 页 614 章正确合并；单页 29 章正确收尾不翻页 ✓ |
+| 正文四形态 | 静态 C0NTENT / UpWz 乱序 / 空块 / 「暂未购买」占位页 全部正确 ✓ |
+| 正文分页 | 2 页章节正确拼接 ✓ |
+| 发现页 | 18 入口全通（category 0-15 + finish 51页 + rank 5页），每页 20 本 ✓ |
+| 旧域名书籍救援 | 2.com 的详情→目录→正文 自动落到 .net 全链路正常 ✓ |
+| `check_source` | 通过 1/1 ✓ |
+| 静态门禁 + 5 段 JS 语法门禁 | 全通过 ✓ |
+
+## 与 v3 的差异要点（避免踩回旧坑）
+
+- **不要再开 `webView:true`**：v3 时代 CF 主站靠它过盾；v4 实测本站在 App 内 OkHttp 通道反而能过（跟随 302 + 带 cookie），webView 只会拿到 58 字节盾壳页 ⇒ 开了就是 0 结果
+- **不要再用 `text.下一页@href`** 做目录分页（会自环）
+- **`concurrentRate` 必须设**：`1,3000`（站点限频约 3 秒/次）
+- **字图不变**：正文敏感字仍是 `wzbodyimg/*.png`（约 212 字节小图），按原图内联；站点已轮换哈希，不做文字映射

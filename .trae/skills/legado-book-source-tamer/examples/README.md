@@ -525,16 +525,16 @@ var url = interfaces[current][1];
 - **沉淀文档**: [方法-搜索签名失败伪装成空结果](../references/方法-搜索签名失败伪装成空结果.md)
 
 ### 25. 西瓜书屋（www.xiguashuwu2.com · 主站CF+备用域土盾双域名切换）
-- **文件**: [西瓜书屋_xiguashuwu2_多域名切换.md](./西瓜书屋_xiguashuwu2_多域名切换.md) ｜ 成品 /workspace/xiguashuwu/西瓜书屋v3.json
+- **文件**: [西瓜书屋_xiguashuwu2_多域名切换.md](./西瓜书屋_xiguashuwu2_多域名切换.md) ｜ 成品 [西瓜书屋_xiguashuwu.net_v4.json](./西瓜书屋_xiguashuwu.net_v4.json)（v4 现役）
 - **类型**: 小说网站（主站CF盾 + 备用域站点自建土盾）
-- **状态**: 双App(LT+E)全链路实测通过（搜索webView路由/详情/目录/正文四形态/四页拼接167章）；搜索分版本路由（LT走webView、E走人工过盾）
+- **状态**: v4（261214）全量体检重写：站点已整站换域名（2.com→7.com 且新站挂自建混淆JS盾），`bookSourceUrl` 改 `.net`；MCP `debug_source` 全链路全绿（搜索16/100本、详情3形态、目录7页614章、正文4形态+2页拼接、发现18入口、旧域名书籍自动救援），`check_source` 通过 1/1
 - **核心难点**:
   - ★ 主站 /search/* 必中 CF managed challenge；备用 .net/.com 只挂站点自建土盾（nginx_waf_passed=1 Cookie 恒定值直连免验证）
   - ★ 登录面板「切换网址」按钮：三站循环 + setVariable + 自动种土盾 Cookie，规则全相对路径 → 切站全链路跟随
   - ★★ loginCheckJs 弹**带关键词的 baseUrl** 过盾（旧写法 removeCookie + 弹空搜索页 = LT 版每次弹验证丢关键词的根因）
   - ★ 正文三形态适配：静态 #C0NTENT / UpWz 乱序（meta[7] b64 + codeurl 公式）/ AES（md5 前16=iv 后16=key，meta client 自校验）
   - 目录分页下一页是 JS 跳转无 href，onclick 页码正则还原；og:image 路径重复段 bug 不可用
-- **沉淀文档**: [方法-站点自建土盾与CF盾双域名切换体系-西瓜书屋](../references/方法-站点自建土盾与CF盾双域名切换体系-西瓜书屋.md)
+- **沉淀文档**: [方法-站点自建土盾与CF盾双域名切换体系-西瓜书屋](../references/方法-站点自建土盾与CF盾双域名切换体系-西瓜书屋.md)（v4 追加 §十四：第三种盾=自建混淆JS盾 / java.connect 与 java.ajax 壳页差异 / baseUrl 恒为 bookSourceUrl 致域名判断失效 / 目录分页三形态+自环 / 乱序跳块致 slots 错位丢字 / 数字HTML实体广告 / Default规则模拟器对齐源码）
 - **沉淀文档**: [方法-CF盾双版本行为差异与书源运行时自适应](../references/方法-CF盾双版本行为差异与书源运行时自适应.md)（分版本路由/webView通道机制/Rhino双铁律/明文容器干扰页四层判据）
 - **案例：rrssk 聚合 v9.2（45 域名增量新增线路）** — [说明](rrssk聚合_45域名_v9.2增量新增线路.md) / [成品 JSON](rrssk聚合_45域名_v9.2.json)：新增 mopbook.com、恢复 shuhaoxs.com；发现页 URL 自治模板分发、`@js:` 规则型模板零改动复用双层解析链、E 版 ArrayList 兼容、内容级自然终止、登录面板发布页/测速/切换/检查登录状态全套件、搜索会话级节流、URL 正则覆盖章节页。
 
