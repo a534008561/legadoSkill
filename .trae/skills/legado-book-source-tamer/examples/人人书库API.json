@@ -1,0 +1,61 @@
+{
+  "bookSourceComment": "【2026-12-14 修复】「设备未授权」根因与时效性：\n\n一、确实有时效性，且不止 30 天这一层：\n1. /v1/device/register 签发的 token 有效期 30 天（expire=2592000），到期即失效；\n2. 更致命：同一 did 再次注册会「立即顶掉」旧 token，旧 token 马上变 403 设备未授权\n   —— 多设备 / 多线程 / 反复调试共用同一 did 时会互相踢下线；\n3. 原源只在「token 为空」时才注册，一旦 token 被顶掉或过期，就永久卡在 403，无自愈；\n4. 另有时钟校验：X-Ts 与服务端相差约 ±600 秒会返回「请求过期」，原源未做时钟偏移。\n\n二、修复内容：\n- token / did / 时钟偏移(skew) 持久化到书源变量，重启不丢；\n- 统一请求器 RR_get：遇 403 或空响应自动重新注册并重试（最多 2 次）→ 自愈；\n- 注册后 5 秒内不重复注册，避免并发自踩；\n- 签名头自动带时钟偏移，设备时间不准也能用；\n- 目录分页 size=1000（1644 章仅需 2 页，原 500/页）；\n- 全部规则改 IIFE 包裹（Legado 规则禁止顶层 return）；\n- jsLib 内不依赖 java 全局，统一由规则显式传入；\n- 搜索关键词从 baseUrl 提取（bookList 上下文没有 key 变量）。\n\n三、已知限制：\n- 搜索关键词建议 2 字及以上（服务端对单字返回 0 条）；\n- VIP 章节（is_vip=1）正文可能为空，源已做兜底提示；\n- 发布页 www.rrsk001.com 有 WAF 验证码，线路探测按钮已移除。\n\nAPI https://v1.renrenapi.com ；备用 http://142.0.143.134 (Host: v1.renrenapi.com)\nUA RrskApp/1.0 (Android)；游客免登录自动注册设备；请勿高频搜索。",
+  "bookSourceGroup": "小说,APP,API,AI",
+  "bookSourceName": "人人书库API",
+  "bookSourceType": 0,
+  "bookSourceUrl": "https://v1.renrenapi.com",
+  "bookUrlPattern": "https?://v1\\.renrenapi\\.com/v1/book/[0-9]+(?:/chapter/[0-9]+)?",
+  "concurrentRate": "1000",
+  "customButton": false,
+  "customOrder": 2,
+  "enabled": true,
+  "enabledCookieJar": false,
+  "enabledExplore": true,
+  "eventListener": false,
+  "exploreUrl": "@js:\n(function(){\nvar CHS=['男生','女生','二次元','出版'];\nvar CH={'男生':1,'女生':2,'二次元':3,'出版':4};\nvar C={\n'男生':[[1,'玄幻'],[2,'奇幻'],[3,'武侠'],[4,'仙侠'],[5,'都市'],[6,'军事'],[7,'历史'],[8,'游戏'],[9,'体育'],[10,'科幻'],[11,'诸天无限'],[12,'悬疑']],\n'女生':[[13,'古代言情'],[14,'仙侠奇缘'],[15,'现代言情'],[16,'浪漫青春'],[17,'玄幻言情'],[18,'悬疑推理'],[19,'科幻空间'],[20,'游戏竞技'],[21,'短篇言情'],[32,'耽美'],[33,'百合'],[34,'轻小说']],\n'二次元':[[22,'原生幻想'],[23,'恋爱日常'],[24,'衍生同人'],[25,'搞笑吐槽']],\n'出版':[[26,'文学'],[27,'历史'],[28,'传记'],[29,'两性']]};\nvar ch=CHS[0];\ntry{var im=infoMap['频道'];if(im&&CHS.indexOf(String(im))>=0)ch=String(im);}catch(e){}\nvar c=CH[ch]||1;\nvar arr=C[ch]||C['男生'];\nvar names=['全部'],ids=[0];\nfor(var i=0;i<arr.length;i++){names.push(arr[i][1]);ids.push(arr[i][0]);}\nvar cat='全部';\ntry{var imc=infoMap['分类'];if(imc&&names.indexOf(String(imc))>=0)cat=String(imc);}catch(e){}\nvar cid=ids[names.indexOf(cat)];if(cid===undefined)cid=0;\nvar ORD=[['day','人气'],['rating','评分'],['collect','收藏'],['new','最新'],['finished','完结']];\nvar ords=[];for(var z=0;z<ORD.length;z++)ords.push(ORD[z][1]);\nvar ordName='人气';\ntry{var imo=infoMap['排序'];if(imo&&ords.indexOf(String(imo))>=0)ordName=String(imo);}catch(e){}\nvar ordv='day';for(var q=0;q<ORD.length;q++){if(ORD[q][1]===ordName)ordv=ORD[q][0];}\nvar B0='https://v1.renrenapi.com';\nvar out=[];\nout.push({title:'频道',type:'select',chars:CHS,default:ch,action:'java.refreshExplore()'});\nvar B=[['daily','每日精选'],['good','更多好看'],['finish','完本推荐']];\nfor(var x=0;x<B.length;x++){\n  out.push({title:B[x][1],url:B0+'/v1/homemore?block='+B[x][0]+'&channel='+c+'&page={{page}}',style:x===0?{layout_wrapBefore:true}:{}});\n}\nout.push({title:'猜你喜欢',url:B0+'/v1/guess?channel='+c+'&page={{page}}'});\nvar RK=[['day','日榜'],['week','周榜'],['month','月榜']];\nfor(var r=0;r<RK.length;r++){\n  out.push({title:RK[r][1],url:B0+'/v1/rank?type='+RK[r][0]+'&page={{page}}',style:r===0?{layout_wrapBefore:true}:{}});\n}\nout.push({title:'排序',type:'select',chars:ords,default:ordName,action:'java.refreshExplore()',style:{layout_wrapBefore:true}});\nfor(var n=0;n<names.length;n++){\n  out.push({title:names[n],url:B0+'/v1/books?sortid='+ids[n]+'&channel='+c+'&order='+ordv+'&status=0&page={{page}}',style:n===0?{layout_wrapBefore:true}:{}});\n}\nreturn JSON.stringify(out);})()",
+  "header": "{\"User-Agent\": \"RrskApp/1.0 (Android)\"}",
+  "jsLib": "\nvar RR_KEY='Rrsk@2026#vK9mQ2xL7wT4nZ8pJ5cH3bF6dG1sY0aE';\nvar RR_FP='32a349d45886ce0f660acbcc637b8a6a1cc72b669e5eb0848b932f9b3fb99f82';\nvar RR_HOST='https://v1.renrenapi.com';\nvar RR_UA='RrskApp/1.0 (Android)';\nvar RR_VER='1.0.25';\nvar RR_MEM=null;\n\n/* 取书源对象：优先用调用方传入的 S */\nfunction RR_src(S){\n  if(S)return S;\n  try{if(typeof source!=='undefined'&&source)return source;}catch(e){}\n  return null;\n}\nfunction RR_hmac(s){\n  var Mac=Packages.javax.crypto.Mac,Spec=Packages.javax.crypto.spec.SecretKeySpec;\n  var mac=Mac.getInstance('HmacSHA256');\n  mac.init(new Spec(new Packages.java.lang.String(RR_KEY).getBytes('UTF-8'),'HmacSHA256'));\n  var b=mac.doFinal(new Packages.java.lang.String(String(s)).getBytes('UTF-8'));\n  var hex='0123456789abcdef',out='';\n  for(var i=0;i<b.length;i++){var v=(b[i]&255)&255;out+=hex.charAt((v>>4)&15)+hex.charAt(v&15);}\n  return out;\n}\nfunction RR_uuid(){return 'xxxxxxxxxxxx4xxxyxxxxxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.floor(Math.random()*16);return (c==='x'?r:((r&3)|8)).toString(16);});}\nfunction RR_now(){return Math.floor(Date.now()/1000);}\n\n/* 每次从书源变量读，保证跨规则/跨请求一致 */\nfunction RR_load(S){\n  var o={},src=RR_src(S);\n  try{if(src){var v=src.getVariable();if(v)o=JSON.parse(String(v))||{};}}catch(e){}\n  RR_MEM={did:String(o.rr_did||''),tok:String(o.rr_tok||''),skew:Number(o.rr_skew||0),ts:Number(o.rr_ts||0)};\n  return RR_MEM;\n}\nfunction RR_save(m,S){\n  RR_MEM=m;\n  var src=RR_src(S);\n  try{if(src)src.setVariable(JSON.stringify({rr_did:m.did,rr_tok:m.tok,rr_skew:m.skew,rr_ts:m.ts}));}catch(e){}\n}\n\n/* 注册：同 did 再注册会立即顶掉旧 token，故 5 秒内非强制不重复注册 */\nfunction RR_register(J,force,S){\n  var m=RR_load(S),now=RR_now();\n  if(!force&&m.tok&&(now-m.ts)<5)return m;\n  if(!m.did)m.did=RR_uuid();\n  var ts=now,nonce=RR_uuid();\n  var sig=RR_hmac('reg|'+m.did+'|'+RR_FP+'|'+ts+'|'+nonce);\n  var body=JSON.stringify({did:m.did,apkfp:RR_FP,ts:String(ts),nonce:nonce,sig:sig});\n  var opt=',{\"method\":\"POST\",\"headers\":{\"User-Agent\":\"'+RR_UA+'\",\"Content-Type\":\"application/json; charset=utf-8\"},\"body\":'+JSON.stringify(body)+'}';\n  var raw='';\n  try{raw=String(J.ajax(RR_HOST+'/v1/device/register'+opt)||'');}catch(e){}\n  var j={};try{j=JSON.parse(raw);}catch(e){}\n  if(j.code===0&&j.data&&j.data.token){\n    m.tok=String(j.data.token);\n    m.skew=(Number(j.data.server_time||ts))-RR_now();\n    m.ts=RR_now();\n    RR_save(m,S);\n  }\n  return m;\n}\nfunction RR_ensure(J,S){\n  var m=RR_load(S);\n  if(!m.tok)m=RR_register(J,false,S);\n  if(!m.tok)m=RR_register(J,true,S);\n  return m;\n}\n\n/* 签名头：X-Ts 带时钟偏移 */\nfunction RR_sign_hdr(m,path){\n  var ts=String(RR_now()+m.skew),nonce=RR_uuid();\n  var sign=RR_hmac('req|GET|'+path+'|'+ts+'|'+nonce+'|'+m.did+'|'+m.tok);\n  return JSON.stringify({'User-Agent':RR_UA,'X-Ver':RR_VER,'X-Did':m.did,'X-Dev-Token':m.tok,'X-Ts':ts,'X-Nonce':nonce,'X-Sign':sign});\n}\n/* 供 searchUrl 的 {{}} 插值使用；此上下文里 java 可用，但 token 可能未就绪 */\nfunction RR_headers(J,S,path){return RR_sign_hdr(RR_ensure(J,S),path);}\n\n/* 核心请求器：403 / 空响应 -> 重注册后重试（最多 2 次） */\nfunction RR_get(J,path,query,S,depth){\n  depth=depth||0;\n  var m=RR_ensure(J,S);\n  var usedTok=m.tok;\n  var url=RR_HOST+path+(query?('?'+query):'');\n  var raw='';\n  try{raw=String(J.ajax(url+',{\"headers\":'+RR_sign_hdr(m,path)+'}')||'');}catch(e){}\n  var j={};try{j=JSON.parse(raw);}catch(e){}\n  if(depth<2&&(j.code===403||!raw)){\n    /* 并发保护：若别的线程已换过 token，直接用它重试，避免互踢活锁 */\n    var fresh=RR_load(S);\n    if(!(fresh.tok&&fresh.tok!==usedTok))RR_register(J,true,S);\n    return RR_get(J,path,query,S,depth+1);\n  }\n  return raw;\n}\n/* 完整 URL -> 拆 path/query 再走 RR_get */\nfunction RR_urlGet(J,u,S){\n  u=String(u||'');\n  var mm=u.match(/^https?:\\/\\/[^\\/]+(\\/[^?]*)(?:\\?(.*))?$/);\n  if(!mm)return '';\n  return RR_get(J,mm[1],mm[2]||'',S,0);\n}\n\nfunction RR_json(raw){var j={};try{j=JSON.parse(String(raw||''));}catch(e){}return j;}\nfunction RR_clean(s){return String(s==null?'':s).replace(/\\r/g,'').replace(/\\n/g,' ').replace(/\\s+/g,' ').trim();}\nfunction RR_item(b){\n  var id=b.book_id||b.id||0;if(!id)return null;\n  var wc=RR_clean(b.word_count_text||'');\n  var st=(b.is_finished===true||b.is_finished===1)?' 完本':' 连载';\n  return {name:RR_clean(b.title||b.bookName||''),\n    author:RR_clean(b.author||b.authorName||''),\n    kind:RR_clean(wc+st),\n    intro:RR_clean(b.intro||''),\n    coverUrl:String(b.cover||b.book_pic||''),\n    bookUrl:'https://v1.renrenapi.com/v1/book/'+id};\n}\nfunction RR_list(raw){\n  var j=RR_json(raw),d=j.data||{},arr=[];\n  if(Array.isArray(d))arr=d;\n  else if(Array.isArray(d.list))arr=d.list;\n  else if(Array.isArray(d.bookList))arr=d.bookList;\n  var L=new Packages.java.util.ArrayList();\n  for(var i=0;i<arr.length;i++){var it=RR_item(arr[i]);if(it)L.add(JSON.stringify(it));}\n  return L;\n}\n/* jsLib 作用域看不到规则上下文变量（baseUrl 等），必须由规则传参 */\nfunction RR_bookId(u){\n  var mm=String(u||'').match(/\\/book\\/([0-9]+)/);\n  return mm?mm[1]:'';\n}\n",
+  "lastUpdateTime": 0,
+  "loginUrl": "function login(){return 'ok';}",
+  "respondTime": 180000,
+  "ruleBookInfo": {
+    "author": "$.author",
+    "coverUrl": "$.coverUrl",
+    "init": "@js:\n(function(){\nvar id=RR_bookId(baseUrl);if(!id)return '{}';\nvar j=RR_json(RR_get(java,'/v1/book/'+id,'',source,0));\nvar b=j.data||{};\nif(!b.book_id)return '{}';\nvar wc=RR_clean(b.word_count_text||'');\nvar st=(b.is_finished===true||b.is_finished===1)?' 完本':' 连载';\nreturn JSON.stringify({\n  name:RR_clean(b.title||''),\n  author:RR_clean(b.author||''),\n  kind:RR_clean(wc+st),\n  wordCount:wc,\n  lastChapter:RR_clean(b.last_chapter||''),\n  intro:RR_clean(b.intro||''),\n  coverUrl:String(b.cover||''),\n  tocUrl:'https://v1.renrenapi.com/v1/book/'+id+'/chapters?page=1'\n});})()",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "lastChapter": "$.lastChapter",
+    "name": "$.name",
+    "tocUrl": "$.tocUrl",
+    "wordCount": "$.wordCount"
+  },
+  "ruleContent": {
+    "content": "@js:\n(function(){\nvar mm=String(baseUrl||'').match(/\\/book\\/([0-9]+)\\/chapter\\/([0-9]+)/);\nif(!mm)return '';\nvar raw=RR_get(java,'/v1/book/'+mm[1]+'/chapter/'+mm[2],'',source,0);\nvar j=RR_json(raw),d=j.data||{};\nvar t=String(d.content||'');\nif(!t){\n  if(j.code===404)return '（本章不存在）';\n  return String(j.msg||'（本章暂无内容）');\n}\nt=t.replace(/\\r/g,'');\nt=t.replace(/^[\\s\\u3000]+/,'');\nreturn t;})()"
+  },
+  "ruleExplore": {
+    "author": "$.author",
+    "bookList": "@js:\n(function(){\nvar raw=String(result||'');\nvar j=RR_json(raw);\nif(j.code!==0||!j.data||!j.data.list){\n  raw=RR_urlGet(java,baseUrl,source);\n}\nreturn RR_list(raw);})()",
+    "bookUrl": "$.bookUrl",
+    "coverUrl": "$.coverUrl",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "name": "$.name"
+  },
+  "ruleSearch": {
+    "author": "$.author",
+    "bookList": "@js:\n(function(){\nvar raw=String(result||'');\nvar j=RR_json(raw);\nif(j.code!==0||!j.data||!j.data.list){\n  var q='',mm=String(baseUrl||'').match(/[?&]q=([^&]*)/);\n  if(mm)q=mm[1];\n  var pg='1',mp=String(baseUrl||'').match(/[?&]page=([0-9]+)/);\n  if(mp)pg=mp[1];\n  raw=RR_get(java,'/v1/search','q='+q+'&type=all&page='+pg,source,0);\n}\nreturn RR_list(raw);})()",
+    "bookUrl": "$.bookUrl",
+    "coverUrl": "$.coverUrl",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "name": "$.name"
+  },
+  "ruleToc": {
+    "chapterList": "@js:\n(function(){\nvar id=RR_bookId(baseUrl);\nvar L=new Packages.java.util.ArrayList();\nif(!id)return L;\nvar seen={},ps=1000;\nfor(var pg=1;pg<=60;pg++){\n  var raw=RR_get(java,'/v1/book/'+id+'/chapters','page='+pg+'&size='+ps,source,0);\n  var j=RR_json(raw),d=j.data||{},arr=d.list||[];\n  if(j.code!==0||!arr.length)break;\n  for(var i=0;i<arr.length;i++){\n    var c=arr[i],cid=c.chapter_id||0;\n    if(!cid||seen[cid])continue;\n    seen[cid]=1;\n    L.add(JSON.stringify({name:RR_clean(c.title||''),url:'https://v1.renrenapi.com/v1/book/'+id+'/chapter/'+cid,vip:(c.is_vip===1)}));\n  }\n  if(arr.length<ps)break;\n}\nreturn L;})()",
+    "chapterName": "$.name",
+    "chapterUrl": "$.url",
+    "isVip": "$.vip"
+  },
+  "searchUrl": "https://v1.renrenapi.com/v1/search?q={{encodeURIComponent(key)}}&type=all&page={{page}},{\"headers\":{{RR_headers(java,source,\"/v1/search\")}}}",
+  "weight": 0
+}
