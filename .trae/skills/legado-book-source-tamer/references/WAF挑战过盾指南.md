@@ -321,3 +321,97 @@ java.log("token=" + (t||'none') + ", cookie=" + java.getCookie('https://目标�
 - [ ] MCP `debug_source` 全链路通过（搜索→详情→目录→正文）
 - [ ] MCP `check_source` 校验通过
 - [ ] 在 Legado APP 中手动实测：搜索 → 点击书 → 查看详情 → 打开目录 → 进入**多页分页章节** → 翻页 → 确认正文无垃圾
+
+---
+
+## 六、追加：非标准 **850 状态码** 挑战与 **WebView Cookie 隔离**（261213 网飞猫 ncat30）
+
+> 本文前面讲的是 403/503 类 WAF 挑战。网飞猫的 `cdndefend` 是同一家族的变种，
+> 但有四处行为不同，照抄本文前面的写法会全部失效。
+> 完整案例：[方法-cdndefend850挑战与WebView-CookieJar分离.md](方法-cdndefend850挑战与WebView-CookieJar分离.md)
+
+### 6.1 判活：**850 状态码 + 6499B 挑战页**，`code()==200` 会误判
+
+```js
+// ❌ 本文前面常用的判法，这里全部失效
+if (resp.code() === 200) { /* 以为是真页面 */ }      // 850 时 java.ajax 根本不抛异常
+if (body.length > 500)  { /* 以为是真页面 */ }      // 挑战页 6499B，比很多真页大
+
+// ✅ 唯一可靠判据
+function NC_isChal(t){
+  var s=String(t||''); if(!s) return false;
+  var head=s.substring(0,900);
+  if(head.indexOf('cdndefend')>=0) return true;
+  if(head.indexOf('verifying your browser')>=0) return true;
+  if(s.length<9000 && head.indexOf('Protected by')>=0) return true;
+  return false;
+}
+```
+
+`java.ajax` 把 850 当普通响应返回字符串，只有 `java.connect().code()` 才读得到 850。
+
+### 6.2 ★与本文 2.3「全内联」写法的冲突点：**header 里不能发请求**
+
+本文 2.3 推荐把 WAF 预处理全内联进 `searchUrl`/`tocUrl`/`ruleContent` 的 JS，这没错；
+但**不要顺手把预处理塞进 `header` 的 `<js>`**：
+
+```
+header(<js>) → ensure() → java.ajax → AnalyzeUrl.init → source.getHeaderMap() → header(<js>) → 无限递归
+```
+
+`AnalyzeUrl.init` 里 `headerMapF ?: source.getHeaderMap()` 是同步调用，ajax 又新建 AnalyzeUrl。
+现象是**列表卡 10s+ 后返回挑战页**（本机 WS 实测 10.2s），极易误判成"站点慢/限频"。
+
+### 6.3 ★★本文没覆盖的新坑：**WebView Cookie ≠ OkHttp CookieJar**
+
+| 通道 | 带票据时 |
+|---|---|
+| `java.ajax`（OkHttp + CookieJar） | 200 ✅ |
+| `cookie.setCookie()` / `java.getCookie()` | 正常读写 ✅ |
+| **正文页内同源 `XMLHttpRequest`** | **850 ❌** |
+
+`WebViewActivity.onPageFinished` 只做单向回写（WebView → CookieStore），
+CookieJar 票据**不会**反向进 WebView 的 CookieManager。
+⇒ 自绘播放器/自绘正文页里发起的同源请求，全部拿不到票。
+
+解法（写进 `preloadJs`）：
+
+```js
+try {
+  var ck = String(java.getCookie('https://www.ncat30.com/'));
+  var m = /cdndefend_js_cookie=([0-9A-Fa-f]+)/.exec(ck);
+  if (m) { document.cookie = 'cdndefend_js_cookie=' + m[1] + '; path=/'; }
+} catch (e) {}
+```
+
+实测写入后同源 XHR → 200 + 794KB。
+
+★ 这条同样适用于本文 4.x 的 CF 站点：**只要正文是自绘 HTML 且页内要发请求**，
+就要检查 WebView Cookie 里有没有票，别只盯着 CookieJar。
+
+### 6.4 求解器：SHA-1 PoW，比对下标 = **c 首字符的 hex 值**
+
+```js
+function NC_solve(java, html){
+  var m=/const\s+a0_0x2a54\s*=\s*\['([0-9A-Fa-f]{20,80})'/.exec(String(html||''));
+  if(!m) return '';
+  var c=m[1], n1=parseInt(c.charAt(0),16), p=n1*2;   // ★ 下标随 c 变化，不能写死
+  for(var i=0;i<600000;i++){
+    var hex=String(java.digestHex(c+i,'SHA-1'));      // ★ (data, algo)，写反报 no such algorithm
+    if(hex.length>=p+4 && hex.substr(p,4)==='b00b') return c+i;
+  }
+  return '';
+}
+```
+
+- 目标连续字节 `0xB0, 0x0B`；cookie 值 = 原串 + 递增数字。
+- 实测 84,498 次命中，Rhino 约 1s。
+
+### 6.5 面板按钮（沿用本文与登录UI-V2 的做法）
+
+发布页 `https://dl.ncat30.com/` → 正则 `"web_pc\d-\d"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"`
+取到主域 + 备用域（实测 4 条）。按钮序列：① 取线路 → ② 测速（ms 显示在网址**前面**）
+→ ③ 过盾 → ④ 检查状态 → 线路切换，全部 Toast。
+
+★ 切线路后必须击穿 `sortUrl` 缓存（`source.setSortUrl(原串+'// v='+时间戳)`），
+否则列表仍走旧域名——订阅源 `sortUrl` 用 `@js` 时结果会被 ACache 缓存（key=MD5(sourceUrl+sortUrl)）。

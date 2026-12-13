@@ -94,3 +94,143 @@ aliases: [PoW读门, SHA256挑战, read-gate, queryReadPage, 正文动态加载,
 2. **debug 429 ≠ 规则错**：高频自测 unlock 触发读门冷却返回 429，真实阅读 20 分钟才解锁一次不会发生；规则内遵守 waitMs 即可。
 3. **debug 日志只显示正文首段**：别因首段像 fallback 就误判，用 eval_js 直接跑规则返回全长交叉验证。
 4. 冷启动(clear_cookies)后跑一次全链 debug，确认 token 自动补齐 + 正文完整。
+
+---
+
+## 七、追加：非标准 **850 状态码** + **SHA-1** 挑战 + **WebView Cookie 分离**（261213 网飞猫 ncat30）
+
+> 同一个「前端 JS 挑战」家族的第二代变种。与本文前面 SHA-256 读门的差异都在**判活**与**Cookie 传递**上。
+> 完整案例：[方法-cdndefend850挑战与WebView-CookieJar分离.md](方法-cdndefend850挑战与WebView-CookieJar分离.md)
+
+### 7.1 ★差异一：状态码是 **850**，不是 403/503
+
+```
+HTTP/2 850
+content-length: 6499
+<!DOCTYPE html><html><head><meta charset='UTF-8'>
+<title>Protected by cdndefend, verifying your browser...</title>
+```
+
+| 通道 | 表现 |
+|---|---|
+| `java.ajax` | **不抛异常**，直接返回 6499B 挑战页字符串 |
+| `java.connect(...).code()` | 能读到 `850` |
+| `java.get`（jsoup） | 同样返回挑战页正文 |
+
+⇒ **`code()==200` 判活必假阴性**；`length>500` 也判不出来（挑战页 6499B 比很多真页面大）。
+唯一可靠判据：
+
+```js
+function NC_isChal(t){
+  var s=String(t||''); if(!s) return false;
+  var head=s.substring(0,900);
+  if(head.indexOf('cdndefend')>=0) return true;
+  if(head.indexOf('verifying your browser')>=0) return true;
+  if(s.length<9000 && head.indexOf('Protected by')>=0) return true;   // ★ 长度上界防误判
+  return false;
+}
+```
+
+★ 那个 `s.length<9000` 不是随手写的：正常页 76~544KB，挑战页固定 6499B；去掉上界后，
+任何正文里出现 "Protected by" 广告文案的真页面都会被误判成挑战页。
+
+### 7.2 ★差异二：SHA-1 工作量证明，**比对下标由首字符决定**
+
+```js
+const a0_0x2a54=['231037D759972E3EA44694862DFBCFDD3A394421','cdndefend_js_cookie=','array'];
+let c=a0_0x4457('0x2');          // 40 位大写 hex
+let n1=parseInt('0x'+c[0x0]);    // ★ 首字符的 hex 值 = 比对下标（不是 0，不是末位）
+while(true){
+  let s=s1['array'](c+i);        // sha1( c + i ) 字节数组
+  if(s[n1]===0xb0 && s[n1+1]===0xb){ document.cookie='cdndefend_js_cookie='+c+i+'; path=/'; break; }
+  i++;
+}
+```
+
+- 目标是**两个连续字节 `0xB0, 0x0B`**（小端 `0x0bb0`）。
+- `s1.array(x)` = 字符串按 UTF-16 code unit 截低 8 位后 sha1（`c+i` 全 ASCII，等价 UTF-8）。
+- 解出的 cookie 值 = **原串 c + 递增数字**，写 `cdndefend_js_cookie`。
+- 实测迭代 84,498 次命中；Rhino 里约 1s，400000 次上限足够。
+
+Legado 实现：
+
+```js
+function NC_solve(java, html){
+  var m=/const\s+a0_0x2a54\s*=\s*\['([0-9A-Fa-f]{20,80})'/.exec(String(html||''));
+  if(!m) return '';
+  var c=m[1], n1=parseInt(c.charAt(0),16), p=n1*2;
+  for(var i=0;i<600000;i++){
+    var hex=String(java.digestHex(c+i,'SHA-1'));       // ★ (data, algo)
+    if(hex.length>=p+4 && hex.substr(p,4)==='b00b') return c+i;
+  }
+  return '';
+}
+```
+
+★ `java.digestHex('SHA-1','abc')` 会抛
+`NoSuchAlgorithmException: no such algorithm: abc for provider BC`（把 abc 当算法名）——
+**签名是 `digestHex(data, algorithm)`**。这个参数顺序坑与 `yutinglu` 那次是同一个（见
+[方法-yutinglu主协议精确解密与Rhino-digestHex双坑.md](方法-yutinglu主协议精确解密与Rhino-digestHex双坑.md)）。
+
+### 7.3 ★★差异三：**WebView 的 Cookie 与 OkHttp CookieJar 不共享**
+
+这是本次最隐蔽的坑，与前面所有 CF/WAF 案例都不同：
+
+| 通道 | 带挑战票据时 |
+|---|---|
+| `java.ajax`（OkHttp + CookieJar） | 200，130KB 真页面 ✅ |
+| `cookie.setCookie()` 后 `java.getCookie()` | 能读回票据 ✅ |
+| **正文页内 `XMLHttpRequest` 同源 GET** | **850 挑战页 6499B** ❌ |
+
+根因：`WebViewActivity.onPageFinished` 只做**单向**回写
+`CookieStore.setCookie(url, CookieManager.getCookie(url))`（WebView → CookieJar）；
+**CookieJar 的票据不会反向进入 WebView 的 CookieManager**。
+自绘播放器页面跑在 WebView 里，页面内 XHR 用的是 WebView Cookie 存储 ⇒ 没票 ⇒ 850。
+
+**解法：`preloadJs` 里把票据同步写进 `document.cookie`**
+
+```js
+// preloadJs
+try { window.__NC_JAVA = java; window.__NC_SRC = source; window.__NC_CACHE = cache; } catch (e) {}
+try {
+  var host = 'https://www.ncat30.com';
+  try { host = String(source.get('nc_host') || '') || host; } catch (e0) {}
+  var ck = '';
+  try { ck = String(java.getCookie(host.replace(/\/+$/,'') + '/')); } catch (e1) {}
+  var m = /cdndefend_js_cookie=([0-9A-Fa-f]+)/.exec(ck);
+  if (m) { document.cookie = 'cdndefend_js_cookie=' + m[1] + '; path=/'; }
+} catch (e2) {}
+```
+
+实测：写入后同一页面同源 XHR → **200 + 794KB 播放页**，`m3u8` 直接可取。
+
+★ 可复用推论：**凡是「CookieJar 里明明有票、页面内请求却仍要验证」的站，都是这个分离问题**，
+不要去怀疑 UA / Referer / TLS 指纹（那是本文前面 CF 案例的思路，在这里是错的方向）。
+
+### 7.4 ★差异四：`header` 的 `<js>` 里**绝对不能发请求**
+
+第一版把「挑战求解」写进 `header` 的 `<js>`（想每次请求自动带票），结果无限递归：
+
+```
+header(<js>) → NC_ensure → java.ajax → AnalyzeUrl.init → source.getHeaderMap() → header(<js>) → ...
+```
+
+`AnalyzeUrl.init` 里 `headerMapF ?: source.getHeaderMap()` 是**同步**调用的，ajax 又新建 AnalyzeUrl。
+现象：**列表加载卡死 10s+ 然后返回挑战页**（WS 实测 10.2s），很容易误判成"站点慢"。
+
+正解：
+
+- `header` 只拼**静态头** + 从 `java.getCookie()` 读**已有**票据（只读，不发请求）。
+- 求解与重取统一放 `ruleArticles` / `ruleContent` 的 `@js`（那里 `java` 是 AnalyzeRule，ajax 安全）。
+- **最稳的是 header 完全不写 `Cookie`**：`enabledCookieJar=true` 时 `AnalyzeUrl.setCookie()` 会自动合并
+  CookieJar 票据；手写死旧票反而可能干扰（`mergeCookies` 行为随版本有差异）。
+
+### 7.5 本次落地参数
+
+| 项 | 值 |
+|---|---|
+| 站点 | `https://www.ncat30.com`（网飞猫） |
+| 挑战 | `cdndefend`，HTTP 850，SHA-1 PoW，cookie 名 `cdndefend_js_cookie` |
+| 求解耗时 | 84,498 次迭代 / 约 1s（Rhino） |
+| 票据寿命 | 实测 >6h（未做长周期压测，勿依赖） |
+| 成品 | `examples/网飞猫_ncat30_订阅源.json`（62KB，type=0 自绘播放器） |
