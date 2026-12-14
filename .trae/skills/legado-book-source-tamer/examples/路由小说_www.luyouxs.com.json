@@ -1,0 +1,52 @@
+{
+  "bookSourceUrl": "https://www.luyouxs.com",
+  "bookSourceName": "📚路由小说",
+  "bookSourceGroup": "小说,自制",
+  "bookSourceType": 0,
+  "bookUrlPattern": "https?://(?:www\\.)?luyouxs\\.com/xs/\\d+/?$",
+  "enabled": true,
+  "enabledExplore": true,
+  "enabledCookieJar": true,
+  "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\", \"Accept-Language\": \"zh-CN,zh;q=0.9\"}",
+  "concurrentRate": "1/600",
+  "searchUrl": "@js:(function(){\nvar body='type=articlename&searchkey='+encodeURIComponent(String(key||''));\nvar cj=\"try{cookie.removeCookie('https://www.luyouxs.com/')}catch(e){}try{cookie.removeCookie('https://www.luyouxs.com/search')}catch(e){}try{cookie.removeCookie('www.luyouxs.com/')}catch(e){}try{cookie.removeCookie('luyouxs.com/')}catch(e){}\";\nreturn 'https://www.luyouxs.com/search,'+JSON.stringify({method:'POST',body:body,js:cj});\n})()",
+  "ruleSearch": {
+    "bookList": "@js:(function(){\nif(String(result).indexOf('搜索间隔')>=0)throw new Error('路由小说提示搜索间隔120秒，请稍后再试');\nvar J=Packages.org.jsoup.Jsoup;\nvar d=J.parse(String(result));\nvar lis=d.select('ul.txt-list li');\nvar seen={},out=[];\nfor(var i=0;i<lis.size();i++){\nvar li=lis.get(i);\nvar a=li.select('span.s2 a').first();\nif(a==null)continue;\nvar h=String(a.attr('href'));\nif(h.indexOf('/xs/')!==0||seen[h])continue;\nseen[h]=1;out.push(li);\n}\nreturn out;})()",
+    "name": "span.s2 a@text",
+    "author": "span.s4@text",
+    "kind": "@js:(function(){var e=result.select('span.s1').first();if(e==null)return '';var s=String(e.text());return s.split('[').join('').split(']').join('').trim();})()",
+    "lastChapter": "span.s3 a@text",
+    "bookUrl": "@js:(function(){var e=result.select('span.s2 a').first();if(e==null)return '';return (function(u){var h=String(u||'');if(h.indexOf('http')===0)return h;return 'https://www.luyouxs.com'+(h.charAt(0)==='/'?'':'/')+h;})(e.attr('href'));})()",
+    "checkKeyWord": "斗破苍穹"
+  },
+  "ruleBookInfo": {
+    "name": ".detail-box .info h1@text",
+    "author": ".detail-box .info .fix > p:nth-of-type(1) a@text",
+    "kind": "@js:(function(){var e=Packages.org.jsoup.Jsoup.parse(String(result)).select('.detail-box .info .fix > p:nth-of-type(2)').first();if(e==null)return '';return (function(s){var t=String(s||'').trim();var i=t.indexOf(String.fromCharCode(65306));if(i<0)i=t.indexOf(String.fromCharCode(58));return i<0?t:t.substring(i+1).trim();})(e.text());})()",
+    "wordCount": "@js:(function(){var e=Packages.org.jsoup.Jsoup.parse(String(result)).select('.detail-box .info .fix > p:nth-of-type(6)').first();if(e==null)return '';return (function(s){var t=String(s||'').trim();var i=t.indexOf(String.fromCharCode(65306));if(i<0)i=t.indexOf(String.fromCharCode(58));return i<0?t:t.substring(i+1).trim();})(e.text());})()",
+    "updateTime": "@js:(function(){var e=Packages.org.jsoup.Jsoup.parse(String(result)).select('.detail-box .info .fix > p:nth-of-type(5)').first();if(e==null)return '';return (function(s){var t=String(s||'').trim();var i=t.indexOf(String.fromCharCode(65306));if(i<0)i=t.indexOf(String.fromCharCode(58));return i<0?t:t.substring(i+1).trim();})(e.text());})()",
+    "intro": "@js:(function(){\nvar d=Packages.org.jsoup.Jsoup.parse(String(result));\nvar e=d.select('.detail-box .desc').first();\nif(e==null)e=d.select('.detail-box .m-desc').first();\nif(e==null)return '';\nvar t=String(e.text()).trim();\nvar i=t.indexOf(String.fromCharCode(65306));\nif(i>=0)t=t.substring(i+1).trim();\nif(t.indexOf(String.fromCharCode(65291))===0)t=t.split(String.fromCharCode(65291)).join('');\nif(t.indexOf('内容简介')===0)t=t.substring(4).trim();\nreturn t;})()",
+    "coverUrl": ".detail-box .imgbox img@src",
+    "lastChapter": "#chapter_news li:nth-of-type(1) a@text",
+    "tocUrl": ""
+  },
+  "ruleToc": {
+    "chapterList": "#chapter_list li",
+    "chapterName": "a@text",
+    "chapterUrl": "a@href",
+    "nextTocUrl": "@js:(function(){\nvar d=Packages.org.jsoup.Jsoup.parse(String(result));\nvar as=d.select('.index-container a.index-container-btn');\nfor(var i=as.size()-1;i>=0;i--){\nvar a=as.get(i);\nif(String(a.text()).indexOf('下一页')<0)continue;\nvar h=String(a.attr('href'));\nif(!h||h.indexOf('javascript')===0||h.indexOf('/xs/')<0)continue;\nreturn (function(u){var h=String(u||'');if(h.indexOf('http')===0)return h;return 'https://www.luyouxs.com'+(h.charAt(0)==='/'?'':'/')+h;})(h);\n}\nreturn null;})()"
+  },
+  "ruleContent": {
+    "content": "@js:(function(){\nvar J=Packages.org.jsoup.Jsoup;\nvar d=J.parse(String(result));\nvar box=d.select('div#content').first();\nif(box==null)throw new Error('正文获取失败:页面结构异常或触发站点限流');\nvar c=box.clone();\nc.select('script,style').remove();\nvar arr=[];\nvar ps=c.select('p');\nif(ps.size()>0){\nfor(var i=0;i<ps.size();i++){\nvar t=String(ps.get(i).text()).trim();\nif(t)arr.push(t);\n}\n}else{\nvar parts=String(c.html()).split(String.fromCharCode(60)+'br');\nfor(var k=0;k<parts.length;k++){\nvar t2=String(J.parse(parts[k]).text()).trim();\nif(t2)arr.push(t2);\n}\n}\nvar NOISE=['请牢记','请记住','收藏本站','请大家收藏','最新网址','首发网址','免费最快','全网最快','更新速度最快','本章未完','点击下一页','请点击下一页','手机阅读','路由小说','无弹窗','笔趣阁','支持正版'];\nvar out=[];\nfor(var n=0;n<arr.length;n++){\nvar s=arr[n];\nif(!s)continue;\nwhile(s.length>0&&(s.charAt(0)===String.fromCharCode(12288)||s.charAt(0)===String.fromCharCode(32)||s.charAt(0)===String.fromCharCode(62)))s=s.substring(1);\nif(!s)continue;\nvar bad=false;\nfor(var q=0;q<NOISE.length;q++){if(s.indexOf(NOISE[q])>=0){bad=true;break;}}\nif(bad&&s.length<80)continue;\nout.push(s);\n}\nif(out.length===0)throw new Error('正文为空:可能被站点限流');\nreturn out.join(String.fromCharCode(10));})()",
+    "nextContentUrl": "@js:(function(){\nvar d=Packages.org.jsoup.Jsoup.parse(String(result));\nvar a=d.select('a#next_url').first();\nif(a==null)return null;\nvar h=String(a.attr('href'));\nif(h.indexOf('/xs/')!==0||h.indexOf('_')<0||h.indexOf('.html')<0)return null;\nreturn (function(u){var h=String(u||'');if(h.indexOf('http')===0)return h;return 'https://www.luyouxs.com'+(h.charAt(0)==='/'?'':'/')+h;})(h);})()"
+  },
+  "exploreUrl": "[{\"title\": \"首页推荐\", \"url\": \"https://www.luyouxs.com/?page={{page}}\"}, {\"title\": \"奇幻\", \"url\": \"https://www.luyouxs.com/sort/1/{{page}}/\"}, {\"title\": \"武侠\", \"url\": \"https://www.luyouxs.com/sort/2/{{page}}/\"}, {\"title\": \"仙侠\", \"url\": \"https://www.luyouxs.com/sort/3/{{page}}/\"}, {\"title\": \"都市\", \"url\": \"https://www.luyouxs.com/sort/4/{{page}}/\"}, {\"title\": \"军事\", \"url\": \"https://www.luyouxs.com/sort/5/{{page}}/\"}, {\"title\": \"历史\", \"url\": \"https://www.luyouxs.com/sort/6/{{page}}/\"}, {\"title\": \"体育\", \"url\": \"https://www.luyouxs.com/sort/7/{{page}}/\"}, {\"title\": \"科幻\", \"url\": \"https://www.luyouxs.com/sort/8/{{page}}/\"}, {\"title\": \"灵异\", \"url\": \"https://www.luyouxs.com/sort/9/{{page}}/\"}, {\"title\": \"次元\", \"url\": \"https://www.luyouxs.com/sort/10/{{page}}/\"}, {\"title\": \"言情\", \"url\": \"https://www.luyouxs.com/sort/11/{{page}}/\"}, {\"title\": \"完本小说\", \"url\": \"https://www.luyouxs.com/quanben/sort/{{page}}/\"}]",
+  "ruleExplore": {
+    "bookList": "@js:(function(){\nvar m=String(baseUrl).match(/[?&]page=(\\d+)/);\nif(m&&parseInt(m[1],10)>1)return [];\nvar J=Packages.org.jsoup.Jsoup;\nvar d=J.parse(String(result));\nvar lis=d.select('ul.txt-list li');\nvar seen={},out=[];\nfor(var i=0;i<lis.size();i++){\nvar li=lis.get(i);\nvar a=li.select('span.s2 a').first();\nif(a==null)continue;\nvar h=String(a.attr('href'));\nif(h.indexOf('/xs/')!==0||seen[h])continue;\nseen[h]=1;out.push(li);\n}\nreturn out;})()",
+    "name": "span.s2 a@text",
+    "author": "@js:(function(){var ks=['span.s4 a','span.s4','span.s5 a','span.s5'];for(var i=0;i<ks.length;i++){var e=result.select(ks[i]).first();if(e!=null&&String(e.text()).trim())return String(e.text()).trim();}return '';})()",
+    "kind": "@js:(function(){var e=result.select('span.s1').first();if(e==null)return '';var s=String(e.text());return s.split('[').join('').split(']').join('').trim();})()",
+    "lastChapter": "span.s3@text",
+    "bookUrl": "@js:(function(){var e=result.select('span.s2 a').first();if(e==null)return '';return (function(u){var h=String(u||'');if(h.indexOf('http')===0)return h;return 'https://www.luyouxs.com'+(h.charAt(0)==='/'?'':'/')+h;})(e.attr('href'));})()"
+  }
+}
