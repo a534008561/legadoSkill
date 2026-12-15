@@ -552,3 +552,40 @@ Rhino 的 `number` 无法匹配 Kotlin `Long?` 形参，且本环境下 `java.la
 3. `loginCheckJs` 的 `parse()` 同时识别 `{"error":{...}}` 与 `{"object":"error",...}` 两种信封；
 4. 软错误（5xx/超时/非 JSON/无 audio）→ 静音 WAV 兜底，**绝不 throw**；硬错误（400/401/403）→ throw 明确提示；
 5. `contentType` 写成 `audio/(mpeg|wav)`，兜底 WAV 才不会被判错。
+
+### 18.9 交付纪律：修源只覆盖，不要新建 `_v1.x` 副本
+
+本次修 v1.1 时踩了个流程坑：既把 `examples/小米MiMo-V2.5-TTS_朗读引擎.json` 覆盖成 v1.1，**又**多写了一份 `..._v1.1.json`。
+
+后果：
+
+- 同一书源在 `examples/` 里出现两份**内容完全等价**的文件（只是外层一个 `list`、一个 `object`），使用者不知道该导哪个；
+- 后续再改一版会出现第三份，很快失控；
+- 与「同书源更新后覆盖旧源」的约定直接冲突。
+
+**纪律**：
+
+| 场景 | 正确做法 |
+|---|---|
+| 同一个源修出新版本 | **只覆盖原文件名**，文件名里不带版本号 |
+| 版本信息要留痕 | 写进 `_ver()` 返回值、面板「当前设置」文案、`help()` 说明、文档章节标题 |
+| 确实是**同站点的另一个独立源**（如 E 兼容版 vs 原版） | 才允许另起文件名，且文件名要体现差异点（`_E兼容版`），不是 `_v1.1` |
+
+校验方法（推送前后都做一次）：
+
+```bash
+# 查重：同名源是否有多份
+ls examples/ | grep -i mimo
+# 等价性：两份内容是否其实一样（一样就说明是冗余）
+python3 - <<'PY'
+import json
+a=json.load(open("examples/XXX.json",encoding="utf-8"))
+b=json.load(open("examples/XXX_v1.1.json",encoding="utf-8"))
+ao=a[0] if isinstance(a,list) else a
+bo=b[0] if isinstance(b,list) else b
+print("等价" if all(ao.get(k)==bo.get(k) for k in ["name","url","loginCheckJs","contentType"]) else "不同")
+PY
+```
+
+> 本次已用 contents API 的 DELETE 把远端冗余文件清掉（`commit 1019d09`），本地同步删除。
+> 若以后误建了多份，删远端**不要**用「重建全量 tree」的办法——条目近千时 GitHub 网关会回 **502 Bad Gateway**；改用 `DELETE /repos/{o}/{r}/contents/{path}` 带 `sha` 单删，稳且小。
