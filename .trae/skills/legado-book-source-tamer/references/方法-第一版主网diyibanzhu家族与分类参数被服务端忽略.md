@@ -364,3 +364,128 @@ div#nr1@html<js>(function(){ var s=''+result; return 'N='+s.length; })()</js>
 （注意：`玄幻奇幻`/`仙侠武侠` 这类**频道全名**作关键词返回 0 条，必须用 `玄幻`/`仙侠` 这种短词。）
 
 ★ 这个「关键词当分类」的做法要写进 `bookSourceComment`，否则用户会以为是站内真实分类树。
+
+---
+
+## 十一、v14：登录面板「点按钮毫无反应」的两个致命坑（源码级）
+
+> 用户反馈「登录页面进不去」。实测面板能弹出、能渲染，但**每个按钮点了都毫无反应**。
+> 根因两条，都在 `SourceLoginDialog` 源码里，跟书源规则本身无关。
+
+### ★坑 10：`loginUrl` 为空 ⇒ 所有按钮点击被直接 `return`
+
+`SourceLoginDialog.handleButtonClick()`（LT 版 `SourceLoginDialog.kt:791`、E 版 `e_SLD_main.kt:697`，两版代码**完全一致**）：
+
+```kotlin
+private fun handleButtonClick(source: BaseSource, action: String?, name: String, isLongClick: Boolean) {
+    lifecycleScope.launch(IO) {
+        if (action.isAbsUrl()) {
+            context?.openUrl(action!!)
+        } else if (action != null) {
+            val buttonFunctionJS = action
+            val loginJS = loginUrl ?: return@launch      // ← loginUrl 为空，整段 return
+            ...
+            source.evalJS("$loginJS\n$buttonFunctionJS") { ... }
+        }
+    }
+}
+```
+
+`loginUrl` 来自 `onFragmentCreated` 里的 `loginUrl = source.getLoginJs()`，而 `BaseSource.getLoginJs()`：
+
+```kotlin
+fun getLoginJs(): String? {
+    val loginRule = loginUrl?.trim()
+    if (!loginRule.isNullOrBlank()) return extractInlineJs(loginRule) ?: loginRule
+    return null
+}
+```
+
+⇒ **书源 `loginUrl` 留空，`getLoginJs()` 返回 null，`loginJS` 为 null，按钮点击直接 return**。面板渲染正常、按钮也在，但点了什么都不发生，且**不报错、不打日志**，极难自查。
+
+同理 `login(source)`（点工具栏「确定」）也是 `val loginJS = loginUrl ?: return@launch`。
+
+★ 定式：**只要 `loginUi` 里有 `button` 且 action 是 JS（不是 http 开头的 URL），`loginUrl` 就必须非空**，把所有面板函数写进 `loginUrl`（不是 `jsLib`）。
+
+对照本仓库已跑通的同类源，全是这个结构：
+
+| 源 | `loginUi` | `loginUrl` 长度 |
+|---|---|---|
+| 逆次元ACG | `<js>NROWS(...)</js>` | 7757 |
+| rrssk聚合_45域名_v9.2 | `<js>(function(){...})()` | 7660 |
+| 哔哩轻小说_APP接口 | `<js>BLN_loginUi()</js>` | 6339 |
+| **第一版主网 v13（坏）** | `<js>DB_ui(...)</js>` | **0** |
+
+### ★坑 11：按钮 action 的作用域里**没有 `source`**，只有 `java` / `result` / `book` / `chapter` / `isLongClick`
+
+`handleButtonClick` 的绑定（源码原文）：
+
+```kotlin
+source.evalJS("$loginJS\n$buttonFunctionJS") {
+    put("java", sourceLoginJsExtensions)   // ← 注意：java 不是 BaseSource，是 SourceLoginJsExtensions
+    put("result", getLoginData(rowUis))
+    put("book", viewModel.book)
+    put("chapter", viewModel.chapter)
+    put("isLongClick", isLongClick)
+}
+```
+
+⇒ 两个差异必须记住：
+
+1. **没有 `source`**。v13 的 action 写成 `DB_ping(java,source)`，点击时 `source` 未定义 → `ReferenceError` → 被 `runCatching` 吞掉，只写进 AppLog，界面上依然「毫无反应」。
+2. **`java` 不是 BaseSource**，而是 `SourceLoginJsExtensions`（继承链 `SourceLoginJsExtensions : RssJsExtensions : JsExtensions`）。所以：
+   - ✅ 有：`java.getSource()`（拿回 BaseSource）、`java.toast()`、`java.ajax()`、`java.put()/get()`、`java.refreshExplore()`
+   - ❌ 没有：`java.setVariable()` / `java.getVariable()`（这两个在 `BaseSource` 上）→ 必须先 `java.getSource()` 再调
+   - ❌ 没有：`java.reLoginView()`（这个方法在 `SourceLoginJsExtensions` 自身，LT 版经实测 `typeof java.reLoginView === 'undefined'`，E 版才有）
+
+★ 定式：action 一律写成只传 `java`，函数内部自己取 source：
+
+```js
+// action 字符串
+'DB_ping(java)'
+// 函数内部
+function DB_ping(java){
+  var sv=null; try{ sv=java.getSource(); }catch(e){}
+  ... sv.getVariable() / sv.setVariable(h) / sv.put() ...
+  try{ java.reLoginView(true); }catch(e){}   // LT 版没有，靠 try/catch 兜
+}
+```
+
+实测（`java.getSource()` 在应用内可正常返回 `BookSource(...)` 全字段）。
+
+### ★坑 12：`loginUrl` 有内容但没定义 `login()` ⇒ 点「确定」弹「登录出错」
+
+`login(source)` 里（LT `SourceLoginDialog.kt:844`）：
+
+```kotlin
+val buttonFunctionJS = "if (typeof login=='function'){ login.apply(this); } else { throw('Function login not implements!!!') }"
+```
+
+本站不需要登录，但用户点「确定」会走这条路。`loginUrl` 一旦非空（坑 10 的修复前提），就必须补一个空 `login()`，否则抛错并 toast「登录出错\nFunction login not implements!!!」。
+
+```js
+function login(){ try{ java.toast('本站无需登录，游客可直接搜索阅读'); }catch(e){} }
+```
+
+### 修复后的结构（v14）
+
+| 字段 | v13（坏） | v14（好） |
+|---|---|---|
+| `loginUi` | `<js>DB_ui(...)</js>` | 同（不变） |
+| `loginUrl` | **空** | 全部面板函数 + `login()`（6807 字符） |
+| `jsLib` | 面板函数 + `DB_clean` | **空**（正文清理已内联在 `ruleContent`） |
+| action 传参 | `DB_ping(java,source)` | `DB_ping(java)` |
+
+### 实测验证（v14）
+
+| 项 | 结果 |
+|---|---|
+| `getLoginJs()` | 长度 6806（v13 为 null） |
+| 面板渲染 | 13 行：1 输入框 + 4 功能按钮 + 7 条线路 + 1 说明 |
+| `db_now` action（无 source 作用域） | OK |
+| `db_ping` / `db_chk` / `db_ln0`（无 source 作用域） | 全部 OK |
+| `check_source` | 通过 1/1 |
+| 双端 LAN 1122/1125 | 保存 + 回读 ALL MATCH（loginUrl 6807、jsLib 0） |
+| 搜索「斗破」→ 详情 → 目录 → 正文 | 无回归，正文清理仍生效 |
+
+★ 自查口诀：**登录面板「能弹出但按钮没反应」＝先查 `loginUrl` 是否为空，再查 action 里是不是写了 `source`。**
