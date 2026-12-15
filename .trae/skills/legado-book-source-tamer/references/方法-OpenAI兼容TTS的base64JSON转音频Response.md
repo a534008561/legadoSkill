@@ -371,3 +371,184 @@ MiMo-V2.5-TTS 官方其实有**两个控制通道**，位置完全不同，混�
 - 标签/指令变了也要换缓存键（见第 16 节），本案例把 `tag` 也写进 `sourceVariable_*`。
 
 **实测（本次）**：`test_tts` 真实合成成功 `15096 bytes / 1270ms`，请求体 `messages` 只有 assistant（无 user 指令时省略 user），`audio.format=mp3`、`voice=苏打`。
+
+---
+
+## 18. 追加坑（v1.1 真机修复）：朗读一会报「Internal Server Error at line number 7」
+
+### 18.1 现象
+
+朗读正常开始，播了几段后弹出：
+
+```
+Error: MiMo TTS 接口错误: Internal Server Error in <Unknown source> at line number 7
+```
+
+`line number 7` 精确指向旧 `loginCheckJs` 的第 7 行 `if(o&&o.error){throw new Error(...)}`。
+
+### 18.2 根因（实测，不是猜测）
+
+**MiMo 服务端会随机返回 HTTP 500，与文本内容无关。** 量化结果（2026-12-15，同一 Key）：
+
+| 场景 | 样本 | 500 次数 | 失败率 |
+|---|---|---|---|
+| 顺序请求正常小说段落 | 16 | 1 | 6% |
+| 顺序请求（含长文本） | 11 | 1 | 9% |
+| 6 线程并发突发 | 6 | 2 | 33% |
+| 4 线程并发 × 4 轮 | 16 | 1 | 6% |
+
+关键证据链：
+
+1. **同一句重发即成功**——`"这段内容提到了一些政治敏感话题。"` 第一次 500，1.5 秒后原样重发 200。排除内容审核（该句后续单独复测 2/2 成功）。
+2. **正常小说段落也 500**——`D-正常小说` 组 10 条里 2 条 500，内容完全无害。排除敏感词。
+3. **长文本不是主因**——100/300/600/1000/1500/2000/3000 字全部 200（耗时 11s→132s）。2500 字以上才会因 60s 读超时先挂，属另一类问题（见 18.6）。
+4. **两种错误信封**，旧代码只认第一种：
+   - `{"error":{"code":"500","message":"Internal Server Error","param":"","type":"InternalServerError"}}`
+   - `{"object":"error","message":"Internal Server Error","type":"InternalServerError","param":null,"code":"500"}` ← **顶层就是错误体，没有 `error` 键**，旧 `if(o&&o.error)` 判不出来，会落到「未返回音频」分支
+5. **旧代码零容错**：`loginCheckJs` 一 `throw`，`HttpReadAloudService.getSpeakStream` 的 `catch` 里 `is ScriptException, is WrappedException -> throw e` **直接上抛中断整本朗读**，不像其它错误还能「用无声音频代替」继续。
+
+> 结论：**这是服务端缺陷 + 源侧零容错共同导致**。任何 OpenAI 兼容 TTS 只要服务端会偶发 5xx，源就必须自带重试，否则长时段朗读必炸。
+
+### 18.3 修复方案（三层，按优先级）
+
+#### 第一层（最关键）：用 `AnalyzeUrl` URL 选项的原生 `retry`，让 OkHttp 自己重发
+
+源码 `help/http/OkHttpUtils.kt`：
+
+```kotlin
+suspend fun OkHttpClient.newCallResponse(retry: Int = 0, builder: ...): Response {
+    var retriesRemaining = retry.coerceAtLeast(0)
+    while (true) {
+        val response = newCall(requestBuilder.build()).await()
+        if (response.isSuccessful || response.code in 300..399 || retriesRemaining == 0) {
+            return response
+        }
+        response.close()          // ← 非 2xx/3xx 自动重发，无需 JS 介入
+        retriesRemaining--
+    }
+}
+```
+
+`HttpReadAloudService.getSpeakStream` 走的就是 `getResponseAwait()` → `newCallResponse(retry)`。
+所以只要在 `url` 规则产出的选项 JSON 里加 `"retry": 3`，**服务端 500 在 OkHttp 层就被吃掉，JS 根本看不到**：
+
+```js
+var u='https://api.xiaomimimo.com/v1/chat/completions,{"method":"POST","retry":3,"timeout":300000,'
+  +'"headers":{"api-key":"...","Content-Type":"application/json"},"body":...}';
+```
+
+实测验证（错误 Key 制造稳定 401，`newCallResponse` 对 401 同样重试）：
+
+```
+retry=0 耗时 83ms
+retry=3 耗时 318ms      ← 4 次请求，retry 确实生效
+```
+
+**这是本案例最优雅的修复**：不写一行重试 JS，不占 JS 执行时间，不会因 Rhino 异常打断朗读。
+
+#### 第二层：`loginCheckJs` 兜底静音，绝不 `throw`
+
+OkHttp 重试 3 次仍失败时，返回 300ms 静音 WAV（`code=200`），让朗读跳过该句继续——与原生「无声音频代替」策略一致：
+
+```js
+function silentWav(ms){                 // 8000Hz/mono/16bit 全零 PCM
+  var rate=8000,ch=1,bits=16;
+  var n=Math.floor(rate*ms/1000), dataLen=n*ch*(bits/8);
+  var bos=new Packages.java.io.ByteArrayOutputStream();
+  function w2(v){bos.write(v&0xff);bos.write((v>>8)&0xff);}
+  function w4(v){bos.write(v&0xff);bos.write((v>>8)&0xff);bos.write((v>>16)&0xff);bos.write((v>>24)&0xff);}
+  function ws(s){for(var i=0;i<s.length;i++){bos.write(s.charCodeAt(i)&0xff);}}
+  ws('RIFF');w4(36+dataLen);ws('WAVEfmt ');w4(16);w2(1);w2(ch);w4(rate);w4(rate*ch*bits/8);
+  w2(ch*bits/8);w2(bits);ws('data');w4(dataLen);
+  for(var i=0;i<dataLen;i++){bos.write(0);}
+  return bos.toByteArray();
+}
+```
+
+实测 300ms → **4844 字节，前 4 字节 `RIFF`**，可被 ExoPlayer 直接解码。
+
+连续失败计数走 `cache.put('mimo_fail', n)`（`loginCheckJs` 上下文有 `cache` 绑定，实测可用），**连续 6 次才 throw**，此时基本可判定 Key 失效/服务宕机，值得让用户看到错误。
+
+#### 第三层：`contentType` 放宽
+
+静音兜底返回 `audio/wav`，成功返回 `audio/mpeg`。`contentType` 必须同时容纳：
+
+```
+audio/(mpeg|wav)
+```
+
+> ⚠️ `contentType` 是**正则**（`contentType.matches(ct.toRegex())`），不是字面量。写成 `audio/mpeg` 时，wav 兜底会被判「TTS服务器返回错误」直接抛。
+
+### 18.4 硬错误不重试
+
+400/401/403/`invalid_key` 属于配置问题，重试只是浪费时间并让用户多等 3 轮：
+
+```js
+var hard=(c==='400'||c==='401'||c==='403'||ty==='invalid_key');
+return {retry: hard?0:1, err:...};
+```
+
+实测接口真实错误体（400 系列，`Param Incorrect`）：
+
+| 触发 | 响应 |
+|---|---|
+| 音色名不存在 | `Unknown voice: 不存在. Available voices: [mimo_default, 冰糖, 茉莉, 苏打, 白桦, Mia, Chloe, Milo, Dean]` |
+| 格式不支持 | `Unsupported audio format: flac. Supported formats: wav, mp3, pcm, pcm16` |
+| messages 为空 | `messages must not be empty` |
+| 缺 assistant | `messages must contain an assistant role for TTS model` |
+
+**空字符串 `voice:""` 不报错**（返回 `mimo_default` 音色），所以 `voice` 留空不是 500 来源。
+**空文本 / 单个标点 / 纯空白 / emoji 都不报错**（分别返回 9KB/9KB/6KB/18KB），排除「段落太短」这类猜测。
+
+### 18.5 验证方法（本次真实用过）
+
+| 手段 | 结果 |
+|---|---|
+| `eval_js` 造一个 500 的 okhttp Response，跑 checkJs 的 `parse/silentWav/build` | `parse` → `retry=1 err=Internal Server Error`；`silentWav(300)` → 4844 字节 `RIFF`；`build` → `code=200 CT=audio/wav`；`contentType` 正则匹配 `true` |
+| `eval_js` 用错误 Key 测 `retry` 选项 | `retry=0` 83ms vs `retry=3` 318ms，确认 4 次请求 |
+| `eval_js` 连续 20 段真实朗读文本 | **20/20 成功，JS 层重试 0 次**（OkHttp 层已吸收） |
+| `eval_js` + `java.ajaxAll` 并发 6 条 | **6/6 成功，34.4s** |
+| `test_tts` 真机管线（短文本 / 长段落） | 17592 bytes / 9048ms；89016 bytes / 7297ms |
+| `save_tts` → `get_tts` 回读逐字段比对 | 一致 |
+
+> 注意 `java.ajaxAll` 返回的 `StrResponse`，**`body` 是方法不是属性**，要写 `rs[i].body()`；写成 `rs[i].body` 会得到 `function body() {...}` 字符串。
+
+### 18.6 附带发现：长文本会先撞 60 秒读超时
+
+| 字数 | 耗时 | 结果 |
+|---|---|---|
+| 100 | 10.9s | OK |
+| 300 | 27.8s | OK |
+| 600 | 58.6s | OK（擦边） |
+| 1000 | 108s | OK |
+| 1500 | 148s | OK |
+| 2000 | 116s | OK |
+| 3000 | 132s | OK |
+| 2640（`java.ajax` 单参） | — | **60s `InterruptedIOException: timeout`** |
+
+`java.ajax(url)` 不传第二参数时用默认 **60 秒** 读超时，长文本必挂。
+`HttpReadAloudService.getSpeakStream` 自己建 `AnalyzeUrl` 时是 `readTimeout = 300 * 1000L`（5 分钟），所以**朗读路径不受 60s 限制**，但**面板试听/调试脚本里 `java.ajax` 会**。
+
+→ 试听和调试一律用 URL 选项的 `"timeout":300000`（实测生效：`timeout:1` 立刻 `SocketTimeoutException`）。
+
+### 18.7 Rhino 调用 Kotlin 的签名坑（本次踩到）
+
+```js
+java.ajax(u, 300000)                          // ❌ InternalError: 找不到方法 ajax(ConsString, number)
+java.ajax(u, java.lang.Long.parseLong('300000'))  // ❌ TypeError: 无法读取 undefined 的属性 "Long"
+java.ajax(u)                                   // ✅ 默认 60s
+java.ajax(u2)  // u2 的选项 JSON 里带 "timeout":300000  ✅ 300s
+```
+
+Rhino 的 `number` 无法匹配 Kotlin `Long?` 形参，且本环境下 `java.lang` 不可直接取。
+**结论：给 `java.ajax` 调超时不要走第二参数，改用 URL 选项的 `timeout` 字段。**
+
+### 18.8 复用清单
+
+换任何 OpenAI 兼容 TTS，把下面 5 条抄走：
+
+1. `url` 选项 JSON 加 `"retry":3`（服务端 5xx 自动重吸收）；
+2. `url` 选项 JSON 加 `"timeout":300000`（避开 60s 默认）；
+3. `loginCheckJs` 的 `parse()` 同时识别 `{"error":{...}}` 与 `{"object":"error",...}` 两种信封；
+4. 软错误（5xx/超时/非 JSON/无 audio）→ 静音 WAV 兜底，**绝不 throw**；硬错误（400/401/403）→ throw 明确提示；
+5. `contentType` 写成 `audio/(mpeg|wav)`，兜底 WAV 才不会被判错。
