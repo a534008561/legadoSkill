@@ -1,6 +1,6 @@
 # 方法：书海阁 SSR 站书源制作与规则语法四坑
 
-> 沉淀日期：2026-11-04　｜　最近更新：2026-11-25（v3 二次改版：API 断供 / 正文回滚）　｜　蓝本：`book.washai.net`（书海阁）
+> 沉淀日期：2026-11-04　｜　最近更新：2026-12-17（v5 四次改版：正文接口升级为浏览器验证 ECDSA proof + HMAC 签名 + 滑块验证码弹窗人工过码）　｜　蓝本：`book.washai.net`（书海阁）
 > 适用：全站 SSR 服务端渲染 / 无 form 搜索 / 详情与目录分离 / 目录 100 章一页且分页 URL 双形态 / 正文页恒含隐藏 VIP 面板 / 需兼容 legado-E 的小说站
 > 关联：[书源规则易错点](书源规则易错点.md)、[方法-Legado三个JS环境变量差异与返回值类型铁律](方法-Legado三个JS环境变量差异与返回值类型铁律.md)、[方法-限速器与测速提速](方法-限速器与测速提速.md)、[方法-书源交付质量闭环](方法-书源交付质量闭环.md)
 
@@ -401,3 +401,113 @@ E 版兼容改造（不破坏 LT）：
 2. **正文 `baseUrl` 兜底**：旧书架章节的 `baseUrl` 可能是「书籍页」（只有 bookId 没有章节 id），正则不匹配会返回提示。补一段从 `result` 里 `readPageBootstrap` 的 `"book":{"id":...}` / `"bookIndex":{"id":...}` 反取 id。
 3. **有登录态就带 `Authorization` 头**（Cookie 里同名的 JWT），命令章节/需登录章节更稳；无登录态不影响免费章。
 4. 提示文案不要写「VIP/订阅」——这是免费站，用户明确「只需要登录、不需要订阅」；改成「需要登录后阅读，请到『我的』登录后重试」。
+
+---
+
+## 九、2026-12-17 四次改版：正文接口升级为「浏览器验证」（ECDSA P-256 设备密钥 + HMAC 请求签名 + 滑块验证码弹窗过码）（v5）
+
+> 12-03 的 v4（仅 X-Browser-Token + renew）已失效：`/book/queryReadPage` 现在除 `X-Browser-Token` 外还要 **`X-Browser-Proof-*` 三件套请求签名**，且首次/过期时服务端会要求**滑块验证码**。v5 在正文规则里做了「设备密钥 proof + HMAC 签名 + 遇到滑块自动弹内置浏览器让用户手动过、返回后自动续读」，并补了登录/验证面板（V1 动态 `loginUi`，LT + E 双通）。成品 `examples/书海阁_book.washai.net.json`（约 38KB）。
+
+### 9.1 版本沿革（第四轮）
+
+| 版本 | 正文通道 | 门禁 | 状态 |
+|---|---|---|---|
+| 11-04 v1 | SSR `#showReading` | 无 | 失效 |
+| 11-19 v2 | `queryReadPage` + SHA-256 PoW | PoW | 失效 |
+| 11-25 v3 | SSR 内嵌正文 | 无 | 失效 |
+| 12-03 v4 | `queryReadPage` + `X-Browser-Token` | renew 续期 | 失效 |
+| 12-17 v5 | `queryReadPage` + token + **ECDSA proof 签名头** | **滑块验证码（人工过码弹窗）** | 当前可用 |
+
+### 9.2 接口契约（全部实测）
+
+| 步骤 | 请求 | 要点 |
+|---|---|---|
+| ① 续期令牌 | `POST /browser/renew`（body `{}`，`Content-Type: application/json`） | 响应 `Set-Cookie: novel_browser_token=...`（约 10 分钟有效），`java.ajax` 自动写 CookieStore；**renew 不会清掉已通过的滑块验证状态** |
+| ② 注册设备密钥 | `POST /browser/proof/register` `{publicKey:{kty:"EC",crv:"P-256",x,y}, requestSecret:"<b64u(32字节)>"}` | 密钥对本地生成（`KeyPairGenerator("EC")` + `secp256r1`）；`requestSecret` 是随机 32 字节，base64url 无 padding |
+| ③ 取挑战 | `GET /browser/proof/challenge` | 返回 `data.challenge` 与 `data.serverTime`（用它算时间偏移存 `shg_ts_off`） |
+| ④ 提交验证 | `POST /browser/proof/verify` `{challenge, environment:"<b64u(JSON字符串)>", signature:"<b64u(raw r‖s)>"}` | 签名算法 `SHA256withECDSA`，签名原文 `challenge + "." + environment`（UTF-8）；**Java `Signature.sign()` 返回 DER SEQUENCE，必须自己解析成 r(32)‖s(32) 再 base64url** |
+| ⑤ 读正文 | `GET /book/queryReadPage?bookId=<bid>&bookIndexId=<cid>&contentFormat=html` | 除 `X-Browser-Token` 外还要三个签名头（见下） |
+
+**请求签名头（每个受保护请求现算）：**
+
+```
+X-Browser-Proof-Time      = 秒级时间戳（+shg_ts_off）
+X-Browser-Proof-Nonce     = b64u(18 字节随机)  无 padding
+X-Browser-Proof-Signature = b64u( HMAC-SHA256( key=requestSecret 的 32 字节原始字节,
+                                               msg = "GET\n<path?query>\n<ts>\n<nonce>" ) )
+```
+
+**四个必踩的坑（全部实测复现）：**
+
+1. ★★★ **HMAC key 必须是 32 字节原始字节**，不是 requestSecret 的 base64url 字符串。用 ASCII 字符串当 key → 403 `{"code":403,"msg":"请求无效"}`。
+2. ★★ **`Mac.init(SecretKeySpec)` 在 Rhino 里传 JS 数组会报错**，必须传 Java `byte[]`：`java.hexDecodeToByteArray(hex)`（secret 存 hex）或 `java.strToBytes(s)`。
+3. ★★ **`Signature.sign()` / `Key.getEncoded()` 返回 Java `byte[]`，在 Rhino 里不能直接 slice/concat**（报「无法将 NativeArray 转换为 byte[]」）→ 统一 `toArr(jb)` 转成 JS 数组再处理。
+4. ★ **`java.base64DecodeToByteArray` 对带换行的 base64 会解析错误** → 私钥 PKCS8 编码用 **hex** 存书源变量（`shg_priv`），secret 也存 hex（`shg_sk`），JWK 存 JSON 字符串（`shg_jwk`）。
+
+### 9.3 滑块验证码门禁：过码后同会话「任意密钥再 verify 直接 200」
+
+- verify 会返回 `{"captchaRequired":true,"captchaUrl":"/browser/captcha/slide","code":403,"msg":"需要完成安全验证"}`。
+- 滑块流程：`GET /browser/captcha/slide`（返回拼图缺口 `tileImage`，带 alpha 遮罩）→ `POST /browser/captcha/slide/verify` body `{id,x,y,durationMs,bookId:"",purpose:"read",points:[{x,y,t}...]}`。
+- **决定性发现（省掉「WebView 过码后 OkHttp 还得重新过」的坑）**：
+  1. 在同一会话 Cookie（`novel_browser_token` / `novel_presence_device_id` 等）下**过完一次滑块后，用任意（新生成的）密钥再次 register + verify 直接返回 200**，不需要重新过滑块；
+  2. `novel_front_proof` Cookie 是 **HttpOnly**、`Max-Age 1800`，且**按 token/设备绑定在 CookieJar 里**——WebView 里过完验证，OkHttp 的独立 CookieJar 拿不到也复用不了这个 Cookie（同 token 值放进去仍被要求验证）；
+  3. 但 WebView（`java.startBrowserAwait`）打开**章节页**时，页面 JS 会自动弹滑块；用户手动拖完点右上角 ✓ 返回后，OkHttp 用自己的密钥重新 `register + verify` 即 200 → 接着读正文。
+  4. renew 之后已过验证状态保留（不会因为 renew 重新要滑块）。
+- **弹窗过码流程（正文规则 `tryRead`）**：
+
+```js
+// 1) Cookie 里已有 novel_front_proof=v1. 先直接签头读一次（省掉每次 verify）
+// 2) 否则 doVerify()：renew → register → challenge → verify
+// 3) verify 返回 captchaRequired → manualVerify():
+//      java.startBrowserAwait(B + "/book/" + bid + "/" + cid + ".html", "书海阁·安全验证", false)
+//      （章节页 JS 自动弹滑块；用户拖完点 ✓ 返回）
+// 4) 返回后再次 doVerify() → readTry()；最多 2 轮，失败返回提示文案
+```
+
+- 滑块求解（仅在需要自动解时参考）：真机可用 `Packages.android.graphics.BitmapFactory` 解 dataURL 图，按 `tileImage` 的 alpha 遮罩，在背景图上滑动找「遮罩内外亮度差最小」的 x。但本站**不做自动解**，按用户要求走人工弹窗。
+- 验证页固定用 `https://book.washai.net/book/1262260513468570666/2039351400480807913.html`（登录面板「刷新正文验证」按钮用），正文弹窗用当前章节页即可。
+
+### 9.4 登录面板（V1 动态 `loginUi`，LT + E 双通）
+
+- 本站游客可读全部免费章（含页面标「此章为VIP章节」的章，实测 `needBuy=false` 有正文）；登录仅用于书架/历史同步，非必需。
+- 登录页 `/user/login.html`，form 字段 `txtUName`/`txtPassword`/`btnLogin`，`POST /user/login` 且要滑块 → **不做账号密码输入框**，一律「浏览器登录」`startBrowserAwait('/user/login.html', ...)`。
+- 登录态判定：Cookie 有 `Authorization=` 或 `FrontRefreshToken=`；`/user/userinfo.html` 已登录含 `user-profile-asset-label` / `accountBalance`，游客含 `guestReadTip` / `guestReadLoginBtn`。
+- `loginUi = "@js:SHG_loginUi()"` 返回 7 行按钮 JSON；`viewName` 用函数动态求值（状态 / 登录按钮文字 / 验证按钮文字）；操作后 `java.reLoginView(false)` 刷新按钮文字。
+- **函数全部写在 `loginUrl`（不写 jsLib）**：E 版 jsLib 共享作用域里没有 `source`/`java` 绑定（见「方法-E版jsLib共享作用域无source与this丢失」）；`loginUrl` 顶层有 `function login(){...return "ok"}`（`loginUrl` 为空时所有按钮点击直接 return）。
+- 按钮：状态 / 浏览器登录 / 检查登录状态 / 刷新正文安全验证（过滑块后复核）/ 清除登录态(Cookie) / 清除登录态与验证密钥 / 关于。每步都有 Toast 分阶段提示（`java.longToast`，失败退 `java.toast`）。
+- 关于按钮 action 里用 `source.bookSourceComment`（action 作用域无 `source` 时用 `java.getSource()` 兜底）。
+
+### 9.5 发现页（v5 重做）
+
+- 分类/筛选：`/book/bookclass.html?c=N&workDirection=0|1&bookStatus=0|1&sort=visit_count|word_count|last_index_update_time&page={{page}}`，20 本/页。
+- ★★★ **频道与分类强绑定**：`workDirection=0`（男频）只能配 `c=1..6,8`；`workDirection=1`（女频）只能配 `c=7`；**混配返回 0 条**（`c=1&workDirection=1`、`c=7&workDirection=0` 都空）。所以发现页分类按钮按当前频道联动（女频只显示「全部 / 女生频道 c=7」）。
+- 榜单：`/book/book_ranking.html?type=0~3`（人气/新书/更新/评论），每榜 30 本，无分页，忽略 `workDirection`/`c`。
+- 发现页 3 个 `select`（频道/状态/排序）：action 用 `infoMap.get('频道')` 读值写 `source.setVariable` 的 `fDir/fStatus/fSort` 再 `java.refreshExplore()`；分类 URL 在 `@js` 里按变量拼。
+- 按用户偏好：**发现页规则不加 emoji**（面板按钮里的 ✅🔑🛡🚪🧹ℹ️ 只在登录面板，不在发现页）。
+
+### 9.6 搜索 / 详情 / 目录 / UA / 正则
+
+- 搜索：SSR `/book/bookclass.html?k={{key}}`，只有首屏（`&page=2` 返回 404「页面未找到」）；`searchUrl` 用 `source.get("shg_search_ts")` 做 **2.5 秒最小间隔**（`Packages.java.lang.Thread.sleep(wait)`，本 App 无 `java.sleep`）。不主动探测频率。
+- 详情简介：改读 `<script type="application/ld+json">` 里 `@type:"Book"` 的 `description`（`#bookDesc` 是 SEO 套话），失败回退 `#bookDesc`。
+- 目录：`ruleToc.chapterList` 返回 Java `ArrayList` + JSON 字符串（E 版兼容），跳过每页重复的卷标题 `li.catalogVolumeHeading`；`nextTocUrl` 取 `//*[@id="indexPager"]//a[contains(text(),"下一页")]/@href`。
+- ★★ **`ruleSearch.bookUrl` 与 `ruleExplore.bookUrl` 不能漏**：漏写时搜索结果的书 URL 会落到搜索页 URL → `bookUrlPattern` 不匹配 → 详情页解析成搜索页 → 目录空 `TocEmptyException`。补上 `@css:h3.classBookTitle > a@href`（发现页加 `h3.rankCardTitle > a`）后正常。
+- `bookUrlPattern`：`^https?://book\.washai\.net/(book/\d+\.html|book/\d+/\d+\.html|book/indexList-\d+\.html|book/indexList/\d+/\d+\.html)(\?.*)?$`
+- `header`：Chrome/120 Windows UA + Accept-Language + Accept（不含 Accept-Encoding）；`concurrentRate: 3/1000`；`enabledCookieJar: true`；`jsLib: ""`。
+- 发布页：未发现（首页 / 公告页 `/about/news.html` / 友情链接 / `washai.net`、`www`、`m` 根域均无发布页或备用线路；`www.shuhaige.net` 是另一家无关站）→ 不写发布页输入框/线路按钮。站点公告接口 `/news/listByPage?curr=1&limit=10&contentType=announcement` total=0。
+
+### 9.7 v5 交付验证
+
+| 项 | 结果 |
+|---|---|
+| LT `debug_source` 关键词「斗破」 | 搜索 9 本 → 详情（ld+json 真简介）→ 目录 2 页 200 章 → 正文完整 |
+| LT `::` 分类筛选 `c=1&workDirection=0&bookStatus=1&sort=visit_count&page={{page}}` | 20 本，字段齐全 |
+| LT `::` 榜单 `?type=0` / 女频 `c=7&workDirection=1` | 30 本 / 20 本（女频 472 章 → 正文完整） |
+| LT `check_source` | 通过 1/1 |
+| LT `eval_js` 正文规则（已有 proof Cookie） | 2640 字，耗时 2.9s |
+| E 版 WS 1126 搜索「斗破」 | 搜索 9 本 → 详情 → 目录 2 页 200 章 → 正文页获取成功 |
+| E 版 WS 1126 `--URL` 正文页 | 完整正文至「︽正文页解析完成」 |
+| E 版 WS 1126 `::` 分类 / 榜单 | 20 本 / 30 本，字段齐全 |
+| LAN 1122 / 1125 回读逐字段 diff | 仅 `respondTime`/`lastUpdateTime` 两运行时字段不同，其余全一致 |
+| `source_lint.py` | 全通过 |
+
+> 未验证项（需真机实测）：正文弹窗「用户手动拖滑块 → ✓ 返回 → 自动续读」的完整交互链路（代码与离线/WS 验证通过，但真机 WebView 滑块 UI 交互需在 Legado APP 里实测一次）；登录后书架同步。
