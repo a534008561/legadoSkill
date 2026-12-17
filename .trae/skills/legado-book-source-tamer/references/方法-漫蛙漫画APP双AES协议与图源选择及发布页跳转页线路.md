@@ -112,16 +112,19 @@ tags: [漫蛙, manwa, APP接口, Devid, X-Token, AES-ECB, AES-CBC, 图片加密,
 
 ---
 
-## 6. 发现页结构（无 emoji）
+## 6. 发现页结构（无 emoji，261217 改版）
 
 - select 频道（全部/耽美/禁漫/一般）→ gender
 - select 地区（全部/未分類/韓國/日漫/國漫/台漫/其他）
 - select 状态（全部/完結/連載）、select 排序（最新/最早/收藏优先）
-- select 标签（全部 + 当前频道全量标签，或者 613 项）
 - 当前筛选摘要行（url:'' 不可点）
 - 榜单：人气榜 / 新作榜 / 完结榜 / 最新更新
-- 分类：全部漫画 + 未分類/韓國/日漫/國漫/台漫/其他 + 完結/連載
-- 热门标签：当前频道前 30 个标签直入口
+- 分类：全部漫画 + 未分類/韓國/日漫/國漫/台漫/其他 + 完結/連載（tag 参数恒为 ''，不再继承旧的 mwTag）
+- 热门标签：当前频道过滤后前 30 个标签直入口
+- 标签大分类标题（全宽 button，默认收起）：`▸ 标签（共 N 个，点击展开）` / `▾ 标签（共 N 个，点击收起）`
+  点击翻转书源变量 `cfg.mwTagOpen` 并 `java.refreshExplore()`；展开时输出过滤后的全部标签 chip
+  （每个 chip = classPath(当前 A/E/S, encodeURIComponent(tag)) 的 `@js:mwSignExplore` 入口）。
+- 所有分组标题/摘要行 style 统一 `{layout_wrapBefore:true, layout_flexGrow:1, layout_flexBasisPercent:1}` 铺满整行。
 
 ## 7. 验证记录（261217）
 
@@ -130,3 +133,28 @@ tags: [漫蛙, manwa, APP接口, Devid, X-Token, AES-ECB, AES-CBC, 图片加密,
 - 登录面板函数 eval_js：fetchPub 解析 4 条镜像、testAll 出 ms、site/line 按钮文字 ms 前置、切换/图源循环/恢复默认、checkLogin 返回游客 code:0。
 - LAN 1122（LT）与 1125（E）保存 + 回读，jsLib/exploreUrl/loginUrl/loginUi/coverDecodeJs md5 全同。
 - E 版仅做保存+回读一致（无 MCP，未做真机运行时 debug）。
+
+## 8. 261217 发现页标签过滤 + 全宽折叠大分类标题
+
+- **去掉 613 项「标签」select**：select 太长，改为全宽折叠标题（`type:'button'`, `url:''`）。
+  action 三件套：读 `source.getVariable()` → 翻转 `c.mwTagOpen = c.mwTagOpen ? 0 : 1` → `setVariable` + `java.refreshExplore()`。
+  求值端 `TAG_OPEN = cfg.mwTagOpen === undefined ? false : String(cfg.mwTagOpen) !== '0'`（默认收起）。
+  只在展开时生成 512 个标签 chip —— exploreUrl 是 `@js:` 动态求值，书源 JSON 不会因此变大。
+- **标签过滤（去掉女频 / LGBT / 男男(BL) 类）**：规则 = 正则 `/攻|受/`（命中 61 个 XX攻/XX受）
+  + 35 个精确名单：耽美、耽美人生、YAOI、百合、橘味、彩虹、ABO、生子、男孕、伪娘、女装、人妖、性转、扶他、扶她、
+  骨科/伪骨科、掰弯、肛交、女性向、女性支配、逆后宫、大女主、霸总、总裁、豪门、追妻火葬场、恶役千金、女扮男装、
+  宫斗、浪漫爱情、纯情少女、少女、花嫁、恋爱生活、甜文、高甜、虐文、微虐、虐心；另排除小写英文 gay/lgbt/yaoi/abo/bl/gl。
+  过滤对全部频道生效（每次求值先过滤再渲染）。各频道剩余数量：全部 512 / 耽美 146 / 禁漫 380 / 一般 94（原 612/224/399/106）。
+  注意「魔法少女」含子串「少女」但按精确名单保留；不要用子串匹配「少女」。
+- **分类入口不再继承标签过滤**：旧的 `cfg.mwTag` 无 select 可改，直接忽略；classPath 第 4 参恒传 `''`。
+  标签 chip 直接生成带该 tag 的分类 URL：`classPath(A, E, S, encodeURIComponent(tag))`（同时保留当前 地区/状态/排序 选择）。
+- **标题铺满**：分组标题、摘要行、折叠标题的 style 从 `{layout_wrapBefore:true, layout_justifySelf:'flex_start'}`
+  改为 `{layout_wrapBefore:true, layout_flexGrow:1, layout_flexBasisPercent:1}`（FlexboxLayout 的 basis=100% + grow）。
+  折叠条同样使用该全宽样式；标签 chip 保持自适应宽度（避免长标签被 ellipsize 截断）。
+- **验证（eval_js 真源）**：默认（收起）52 行 = 4 select + 47 url + 1 button；
+  「热门标签」前 30 个已不含女频/BL 标签（1:巨乳、2:中出…）；点 action 后 `mwTagOpen=1`，重算 564 行
+  （chips=551=30 热门+全部漫画/地区/完结连载 9+过滤后标签 512），按钮变 `▾ 标签（共 512 个，点击收起）`；
+  再点回 0；`source.setVariable` 复原。频道切换求值标签数 512/146/380/94 与过滤表一致。check_source 1/1；LAN LT/E 双端回读 md5 同。
+- **风险/待真机验证**：参考《方法-发现页点击伸缩与select选择自动刷新通用模板.md》§9 —— 纯 API 源上 `type:'button'`
+  折叠曾出现「Toast/变量对但真机列表不重绘」案例。本改版为满足用户明确要求采用折叠；需真机点按确认展开/收起确实重绘。
+  若真机不重绘，回退方案=静态展开标签分组或保留 select。
