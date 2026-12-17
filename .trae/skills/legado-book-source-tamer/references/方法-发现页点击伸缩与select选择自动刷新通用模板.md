@@ -314,3 +314,17 @@ source.setVariable(JSON.stringify(c));
 - 成品 42.99KB，LT `check_source` 1/1，LT+E 双端发现/搜索/详情/目录/正文全链路全绿。
 
 **教训**：技能库里有可照抄的范式 ≠ 在该站点一定可用。范式只保证「写法正确」，不保证「宿主 App 的重绘链路在该源形态下能生效」。
+
+---
+
+## 十、261217 增补：超长 select 改成「过滤 + 全宽折叠标题」
+
+> 场景：漫蛙 APP 源发现页 `标签` select 有 613 项，用户要求去掉部分分类标签并改成可伸缩。
+
+- 过滤后再渲染：`mwTagsFor()` 结果先用黑名单过滤（示例：正则 `/攻|受/` + 精确名单，不用子串匹配避免误伤「魔法少女」）→ 计数与热门前 30 都用过滤后的数组。
+- 去掉 select，改 `type:'button'` + `url:''` 的大分类标题（全宽）：`▸ 标签（共 N 个，点击展开）` / `▾ ...（点击收起）`；action 翻转 `cfg.mwTagOpen` 并 `refreshExplore()`；默认收起。
+- 展开时才 push 标签 chip：因 `exploreUrl` 是 `@js:` 动态求值，书源 JSON 大小不变（512 chip 只在运行时生成）。
+- **标题铺满整行**用 `{layout_wrapBefore:true, layout_flexGrow:1, layout_flexBasisPercent:1}`；不要写 `layout_justifySelf`（旧写法不铺满）。折叠标题同用此样式；标签 chip 用自适应宽避免截断。
+- 分类入口不再继承旧 select 的 `mwTag`（无 select 时清掉该态，`tag=` 恒空）；标签 chip 直接生成 `classPath(..., encodeURIComponent(tag))`。
+- 收起状态下必须仍有非空 URL（保留榜单/分类/热门标签），否则 check_source 报「发现规则为空」。
+- 验证口径：eval_js 直接 `eval(source.exploreUrl.replace(/^@js:/,''))` 数 rows / 调 button.action 看 cfg 翻转与重算后的 chips 数；check_source 1/1；仍须真机确认重绘（§9 的警告依然适用）。
