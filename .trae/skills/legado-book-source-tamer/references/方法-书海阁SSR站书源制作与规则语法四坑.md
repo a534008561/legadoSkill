@@ -1,6 +1,6 @@
 # 方法：书海阁 SSR 站书源制作与规则语法四坑
 
-> 沉淀日期：2026-11-04　｜　最近更新：2026-12-17（v5 四次改版：正文接口升级为浏览器验证 ECDSA proof + HMAC 签名 + 滑块验证码弹窗人工过码）　｜　蓝本：`book.washai.net`（书海阁）
+> 沉淀日期：2026-11-04　｜　最近更新：2026-12-19（v6 五次改版：正文新增「阅读会话 X-Read-Session + 阅读位置」门槛；导航式请求头是会话下发判别点；游客连读 5 章粘性滑块闸）　｜　蓝本：`book.washai.net`（书海阁）
 > 适用：全站 SSR 服务端渲染 / 无 form 搜索 / 详情与目录分离 / 目录 100 章一页且分页 URL 双形态 / 正文页恒含隐藏 VIP 面板 / 需兼容 legado-E 的小说站
 > 关联：[书源规则易错点](书源规则易错点.md)、[方法-Legado三个JS环境变量差异与返回值类型铁律](方法-Legado三个JS环境变量差异与返回值类型铁律.md)、[方法-限速器与测速提速](方法-限速器与测速提速.md)、[方法-书源交付质量闭环](方法-书源交付质量闭环.md)
 
@@ -511,3 +511,70 @@ X-Browser-Proof-Signature = b64u( HMAC-SHA256( key=requestSecret 的 32 字节�
 | `source_lint.py` | 全通过 |
 
 > 未验证项（需真机实测）：正文弹窗「用户手动拖滑块 → ✓ 返回 → 自动续读」的完整交互链路（代码与离线/WS 验证通过，但真机 WebView 滑块 UI 交互需在 Legado APP 里实测一次）；登录后书架同步。
+
+
+## 十、2026-12-19 五次改版：正文新增「阅读会话 X-Read-Session + 阅读位置」双重门槛（v6）
+
+> v5 的 token+proof 流程本身没变（proof register/challenge/verify 仍 200），但 `/book/queryReadPage` 现在还要 **`X-Read-Session` 会话头**，否则一律 `403 {"code":403,"msg":"页面阅读会话已失效，请刷新页面","readSessionRequired":true}`。v6 在正文规则里补齐「会话锚定 → 顺序复用 → 跳章重锚 → 滑块闸自动弹窗」，并把并发降到 `1/1000`。成品 `examples/书海阁_book.washai.net.json`（约 40KB）。
+
+### 10.1 版本沿革（第五轮）
+
+| 版本 | 正文通道 | 门禁 | 状态 |
+|---|---|---|---|
+| 12-17 v5 | queryReadPage + token + proof 签名头 | 滑块（proof 触发） | 已失效（缺会话头） |
+| 12-19 v6 | queryReadPage + token + proof 签名头 + **X-Read-Session** | **阅读位置校验 + 游客连读 5 章粘性滑块闸** | 当前可用 |
+
+### 10.2 阅读会话契约（全部实测）
+
+| 项 | 结论 |
+|---|---|
+| 会话来源 | 章节页 SSR 内嵌 `<script type="application/json" id="readPageBootstrap">{...,"readSession":"v1.<ts>.<hash>.<bookId>.<sig>","nextBookIndexId":"..."}</script>`；正文页 `#showReading` 仍是空壳 |
+| 作用域 | **与书绑定**（token 里明文含 bookId；A 书会话读 B 书 → `readSessionRequired`）；书内**顺序后翻放行**（锚点章 ch1 → qp ch2 → qp ch3 都 200），**跳章/回翻全拦**（403 readSessionRequired） |
+| 有效期 | token 时间戳约为签发+14400s（≈4 小时）；实际按「过期/失效 → 重锚」处理即可 |
+| 下发条件 | ★★★ **只有「导航式请求」才下发**：请求头带 `Accept: text/html,...` + `Upgrade-Insecure-Requests: 1`，且**绝不能带 `X-Requested-With` / `Origin`**（实测同一 URL：带 XRW/Origin 的 XHR 头 → bootstrap 无 readSession；导航头 → 立即下发）。proof/token 都不需要预先具备——全新 CookieJar 第一发导航请求就同时下发 `novel_browser_token` + `novel_read_grant` + readSession |
+| 位置推进 | 每次 qp 200 会推进服务端记录的位置；响应 `data.nextBookIndexId` 即"下一章"，把它存书源变量即可零成本判断顺序阅读 |
+
+### 10.3 qp 403 响应矩阵（正文规则必须全处理）
+
+| 响应体特征 | 含义 | 处置 |
+|---|---|---|
+| `"readSessionRequired":true` | 无会话 / 跳章 / 回翻 / 过期 | 重访目标章节页（导航头）重新锚定 → 重试 |
+| `"browserProofRequired":true` | 缺 proof 签名头 | 走 v5 的 register→challenge→verify → 重试 |
+| `"captchaRequired":true, "captchaUrl":"/browser/captcha/slide"` | **游客连读约 5 章触发滑块闸** | `java.startBrowserAwait` 弹章节页人工拖滑块 → 返回后重锚定 → 重试 |
+| `"readHeartbeatRequired":true` | 服务端要求阅读心跳 | 尽力上报 `POST /user/activity/pulse`（protocolVersion:3, pageType:"reading"…）→ 重试；实测普通连读未触发 |
+| `needBuy:true` | VIP 章 | 提示登录（v5 同） |
+
+★ **滑块闸是粘性的**：触发后**等待不解除**（实测 +310s 后连章节页都不再下发会话，且**跨书**也不下发——全局按设备挂起）。唯一出路是人工过滑块；正文规则在「qp 报 captchaRequired」和「锚点拿不到会话」两处都会自动弹窗，用户拖完点 ✓ 返回自动续读。★ 另注意 proof 端点对请求头形态敏感：**给 `/browser/*` / `/book/queryReadPage` 带 `Accept: text/html` + `Upgrade-Insecure-Requests` 会 403「请求无效」**（导航头只给 SSR 章节页用，API 一律 XHR 头 `Accept: application/json` + `X-Requested-With`）。调试时曾因把导航头混用到 proof 端点连续误判为「IP 风控」，白等半小时。
+
+### 10.4 v6 正文规则骨架（顺序复用 + 自动重锚）
+
+```js
+// 书源变量：shg_sess_<bid> 会话 / shg_pos_<bid> 最后成功章 / shg_nxt_<bid> 下一章
+sequential = (nxt && cid===nxt) || (cid===pos);      // 顺序阅读零锚定
+if (!sess || !sequential) sess = anchorPage(bid,cid); // 导航头抓 readPageBootstrap.readSession
+j = readOnce(bid,cid,sess);                            // proof 签名头 + X-Read-Session
+// 循环 4 次：readSessionRequired→重锚；browserProofRequired→verify；
+// captchaRequired→startBrowserAwait 人工过码后重锚；readHeartbeatRequired→pulse；成功后回写 shg_pos_/shg_nxt_
+```
+
+- `concurrentRate` 从 `3/1000` 降到 **`1/1000`**：并发读章会因位置校验互相触发重锚（每章多 2 个请求），降并发后顺序预下载每章仅 1 个请求，总量反而更少、模式更像真人。
+- 章节页锚定用 `java.ajax(url + "," + JSON.stringify({headers: navHeaders()}))` 解析 `id="readPageBootstrap">(...)</script>` 后 `JSON.parse`，正则取 `readSession`。
+
+### 10.5 v6 交付验证
+
+| 项 | 结果 |
+|---|---|
+| LT `--URL` 首章 | 完整正文（proof 复用 + 锚定 + qp）≈4.3s |
+| LT `--URL` 下一章 | 顺序路径 2.2s 单请求 |
+| LT `--URL` 跳章（第 19→章末再跳） | 自动重锚后完整正文 ≈3.5s |
+| LT `--URL` 跳章后下一章 | 再次顺序复用 2.2s |
+| LT 关键词「捞尸人」全链 | 搜索 1 本 → 详情（ld+json 简介）→ 目录 8 页 737 章 → 正文完整 |
+| LT `check_source` | 通过 1/1 |
+| LAN 1122 回读 | 与本地逐字段 ALL MATCH（仅 ruleSearch 键序为 Kotlin 序列化序，sorted 后相等） |
+| LAN 1125 保存 | isSuccess；单源回读同样仅键序差异（后续 E 端 WS 调试见 10.6） |
+
+### 10.6 未验证 / 边界
+
+- 游客第 6 章起的**真机滑块交互链路**（弹窗→拖动→✓→自动续读）未在 MCP 调试里触发（避免占用户设备弹窗），代码路径与 v5 同机制；用户实测时如遇「连续 5 章后弹滑块」属站点设计。
+- 登录后是否放宽 5 章滑块频率未测（无账号）；`/user/activity/pulse` 直连返回 403「请求无效」（浏览器还要别的上下文），heartbeat 分支做成尽力而为，不影响主链。
+- E 端 WS 全链路调试依赖 E 版 LAN(1125/1126) 在线；离线时仅以 LAN 保存+单源回读为准。
