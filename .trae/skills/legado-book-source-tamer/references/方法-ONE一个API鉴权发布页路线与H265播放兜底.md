@@ -593,3 +593,10 @@ Legado-E 的 Rhino 是较老的 `org.mozilla.javascript`，与 LegadoTeam 的 `o
 - `_oneHlsPrepare` 增加**解析缓存**：`one_hls_entries_<md5(path)>` 存 `{entries:[{p(path),d}],mapUri(path),maxDur}`（TTL 6h），读缓存时把路径重写到当前会话首选 host；仅 `!maxSeg` 时走缓存。收益：每章加载少一次 m3u8 网络请求（还消除了 m3u8 抓取的偶发 46s 抖动点）。
 - 调试键注意：lines 必须是**数组**（写成对象会静默返回空内容）。
 - 背景预取不可行的结论：SourceCallBack 只有 UI 事件（click/addShelf/saveRead/START_READ/END_READ），VideoPlayerActivity 仅 END_READ（退出时）与 callBackBtn（自定义按钮点击），无章节切换事件 → 无法在播放期间预解密下一章。
+
+### 12.18 261219 v3.2：撤销分段章节 +「电台打开变漫画」根因（bookSourceType 类型陷阱）
+- 用户最终拍板：**视频不要分章节**。回滚 v3.0/v3.1 的 TOC 分段与 ruleContent segStart 分支（video 版与全能版四处），恢复单章「▶ 标题 / 🎬 立即播放」整片路径（`_oneHlsToLocal` → 缓存键 `one_hls_local_v4_<md5>`，无 range 后缀）。`_oneHlsPrepare` 解析缓存保留（无副作用，长视频二次加载还少一次 m3u8 请求）。
+- 撤销后的权衡（物理限制，非优化空间）：ONE 分片是服务端 AES/ECB 密文、无解密代理端点（见 12.16 Sigma 结论），不分章 = 首次打开必须**全量解密整片**（长视频 539 段 ≈1~3 分钟，带 toast 进度 25/50/75% 与分钟估计）；解密一次缓存 6h 内秒开。用户可接受慢、不可接受拆章。
+- **「电台打开变漫画」根因**：电台版书源 `bookSourceType` 被设成了 **1**。Legado 书源类型映射 `0=文字 / 1=漫画(image) / 2=音频 / 3=视频`（本 fork 扩展后 **4=视频**，实测有效），1 会把所有条目按漫画打开。该错误自建源之初就存在，此前一直没暴露——**因为 debug_source 调正文是直接喂 data URL，完全绕过「打开书籍」的 UI 分支**；规则层（详情/目录/正文）全部正常，只有用户真实点击书籍时才会按 bookSourceType 选打开方式。修复：1→2，正文返回 `file://` 本地 m3u8 由音频播放器接手（与全能版电台分支同路径，已真机验证）。
+- **连带注意**：bookSourceType 是「打开方式」的初始依据，**书架上已添加的旧书 type 不会随书源更新**——修复后需把旧条目从书架移除重新添加（或重新点开发现页条目）才会走音频播放器。混合型源（全能版）靠 TOC/ruleBookInfo JS 里 `book.type = mid===5?32:4` 逐章覆盖（32=音频/4=视频），单类型源必须靠 bookSourceType 兜底。
+- 验证链（本轮全部通过）：回读 bookSourceType → eval_js 绑定书源跑 jsLib 生成 lines 构造调试键 → debug_source 调正文拿 `file://` m3u8。**eval_js 传 url 绑定已保存书源后 jsLib 函数（_oneAudioFind/oneCall/_oneVideoLines）直接可用**，是「调 正文 缺 lines 数据」时最快的数据构造通道，不必手写 API 调用。

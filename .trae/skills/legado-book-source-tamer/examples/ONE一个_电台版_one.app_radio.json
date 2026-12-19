@@ -2,7 +2,7 @@
   "bookSourceComment": "✨ ONE一个 · 电台版 v2.1\n发布页：https://7a45yg6a.com（登录界面含发布页/一键获取路线/测速/逐条切换路线按钮）\n改走 audio/list 全部 2000+ 电台直链（MP3/M4A），内置音频播放器点开即听；\n发现页按页码切片分页（最新/经典），搜索仅输出电台并可直接播放。\nby斯诺伤\n新增：电台encrypt_path加密HLS在JS内AES解密为本地m3u8，内置音频播放器播放。\n261219-fix: 本地m3u8分段改为相对路径并刷新ExoPlayer缓存键，规避绝对fileURI/旧缓存导致的播放异常。\nv2.3 修复：Jsoup 2MiB/1MiB 截断导致加密 HLS 分段解密失败（改并发 ajaxAll(type)+downloadFile 全量读取）；电台 E 版改用合并 TS 的 JSON 数组走 DefaultDataSource。\n\nv2.8（261219）播放修复：\n① 直链探测改 Range-GET+魔数校验（拦截网络下 HEAD 会误判，播放器拿直链后 IO 失败/2001；GET 与实际播放同通道）\n② 电台合并 TS 改为返回单个 file:// 给内置播放器（不再包 JSON 数组，规避 ConcatenatingMediaSource2 对时长未知媒体的 3 秒占位窗口）\n③ 本地 m3u8 分段/MAP 用绝对 file:// URI\n④ 本地解密全程 toast 进度（共 N 段/25% 进度），不再「点播放无反应」\n⑤ 直链域名被拦时自动回退本地解密：电台约 15~50 秒、短视频约 10~40 秒、长视频更久，请按 toast 提示耐心等待；网络恢复直链时秒开\nv2.8.1：本地缓存优先（命中即秒回，不再先探测直链）；直链探测结果持久缓存（正 300 秒/负 60 秒），被劫持域名不再每次播放都挂 30 秒；探测前 toast 提示。",
   "bookSourceGroup": "电台",
   "bookSourceName": "✨ ONE一个 · 电台版",
-  "bookSourceType": 1,
+  "bookSourceType": 2,
   "bookSourceUrl": "https://one.app/radio",
   "concurrentRate": "500",
   "customButton": false,
