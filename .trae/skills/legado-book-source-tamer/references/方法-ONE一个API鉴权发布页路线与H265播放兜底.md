@@ -600,3 +600,15 @@ Legado-E 的 Rhino 是较老的 `org.mozilla.javascript`，与 LegadoTeam 的 `o
 - **「电台打开变漫画」根因**：电台版书源 `bookSourceType` 被设成了 **1**。Legado 书源类型映射 `0=文字 / 1=漫画(image) / 2=音频 / 3=视频`（本 fork 扩展后 **4=视频**，实测有效），1 会把所有条目按漫画打开。该错误自建源之初就存在，此前一直没暴露——**因为 debug_source 调正文是直接喂 data URL，完全绕过「打开书籍」的 UI 分支**；规则层（详情/目录/正文）全部正常，只有用户真实点击书籍时才会按 bookSourceType 选打开方式。修复：1→2，正文返回 `file://` 本地 m3u8 由音频播放器接手（与全能版电台分支同路径，已真机验证）。
 - **连带注意**：bookSourceType 是「打开方式」的初始依据，**书架上已添加的旧书 type 不会随书源更新**——修复后需把旧条目从书架移除重新添加（或重新点开发现页条目）才会走音频播放器。混合型源（全能版）靠 TOC/ruleBookInfo JS 里 `book.type = mid===5?32:4` 逐章覆盖（32=音频/4=视频），单类型源必须靠 bookSourceType 兜底。
 - 验证链（本轮全部通过）：回读 bookSourceType → eval_js 绑定书源跑 jsLib 生成 lines 构造调试键 → debug_source 调正文拿 `file://` m3u8。**eval_js 传 url 绑定已保存书源后 jsLib 函数（_oneAudioFind/oneCall/_oneVideoLines）直接可用**，是「调 正文 缺 lines 数据」时最快的数据构造通道，不必手写 API 调用。
+
+### 12.19 261219 v3.3：分片级缓存（续传）+「加载太长」的物理边界与 Thread 崩溃结论
+- v3.2 撤销分段后用户反馈「加载时间太长」。晚高峰实测（261219 23:40）：全新视频 66943（546 段）前 40 段解密 34.3s ≈ **1.3MB/s 端到端吞吐**，546 段全片 ≈ 8 分钟——比 v3.0 时代的 1.57~1.90MB/s 更糟，晚高峰带宽下降放大了全量解密等待。
+- **全链路排查后确认的四条死路**：①视频 3 个 MP4 明文直链 Range-GET+魔数探测全部 false（与电台 FM 域名同被拦，v2.9 结论同样适用于视频）；②API 单一清晰度 1920_1080（video_hls_h265 空，无低码率可减量）；③Sigma 式明文流式物理不可行（分片服务端 ECB 密文）；④**后台解密线程 = 进程崩溃**。
+- **⚠️ Thread 崩溃结论（两次复现，必记）**：`Packages.java.lang.Thread` 在 Legado JS 沙箱里是 function、可构造（`new Thread(new Runnable({run:...}))` OK），但 **`start()` 执行 JS Runnable 会让 App 进程直接死掉**（MCP 端口 ECONNREFUSED，两次不同时段复现；Runnable 里哪怕只写一个 JS 字符串也一样）。即「前台解密前 N 段秒回 m3u8 + 后台线程边播边解密写盘」的流式方案（ExoPlayer VOD 全段列出、文件按预计算名陆续出现）**在 Legado 上不可实现**——Legado JS 是同步模型，无任何安全后台执行者（eventListener 无播放期钩子、定时任务命中率为零、END_READ 会卡死退出 UI）。**在书源 JS 里 `new Thread(...).start()` = 秒崩 App，永远不要用**。
+- **v3.3 落地：分片级缓存（续传/秒级重建）**，`_oneHlsToLocalRange` 解密段重构（5 源 jsLib 同步打补丁）：
+  - 预计算分片本地名：`rel = "/" + _oneMd5("https://one.local"+path+',{"type":"'+_oneHlsExt+'"}').substring(8,24) + path扩展名`（实测与 downloadFile 命名一致：.ts/.mp4/.m3u8 均吻合；`_oneMd5(s).substring(8,24)` 即 md5Encode16）。
+  - `java.readFile(rel)` 返回非 null byte[] 即已解密过 → 直接复用（不再下载解密）；只对缺失段走 `_oneHlsFetchPlainChunks`；segMap 按 entries 下标回填保证 m3u8 分片顺序，`segLocals.length !== rgTotal` 时失败返回（不再可能跳段）。
+  - 实测三路径：全新解密（66943 前 40 段 34.3s，miss 全下载）；**m3u8 键删除后重建 142ms**（63051 五段全命中——m3u8 缓存 TTL 6h→24h，过期后靠分片级缓存秒级重建，不再全量重来）；全命中 range（66820 前 24 段 445ms，range 键隔离正确）。
+  - **downloadFile 同名跳过（实测）**：已存在文件时返回 rel 但不覆盖——重复解密管线安全，但也意味着**不能用 downloadFile 探测存在性**（对不存在文件会写入空内容并永久占位、堵死后续真写入）；探测只能用 `readFile(rel) !== null`。
+  - toast 改进：有缓存时报「复用本地缓存 X/Y 段，需下载 Z 段」，进度改为「X/Y 段（百分比）」。
+- **物理结论（如实告知用户）**：单章整片首次打开 = 纯下载时间（60MB ÷ 带宽；晚高峰 ≈8 分钟，非高峰更快），解密过则 24h 内秒开、之后秒级重建；电台 27 段 ≈15~20s 不受影响。若要「秒开」唯一出路是恢复分段章节（首章 4 段 4.9s），属用户取舍。
