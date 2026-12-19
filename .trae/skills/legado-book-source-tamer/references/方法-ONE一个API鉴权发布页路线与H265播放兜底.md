@@ -532,3 +532,64 @@ Legado-E 的 Rhino 是较老的 `org.mozilla.javascript`，与 LegadoTeam 的 `o
   - 全能版 66820 → 5.6s 返回同一 j22d MP4；独立视频源 63051 → 5.2s 返回 j22d MP4（1920_1080）
   - 电台 1101 → 3.1s 返回 `https://j22d4b11v16d.wa3aejz5.com/one/FM/XXXJS001.m4a`
 - 说明：明文 `video` 域名仍会随网络/时间被劫持；TTL 刷新 + 3 条线路 HEAD 过滤是可持续兜底。若某时刻 3 个 `video` 域名全被劫持，规则会自动回退本地 HLS 解密（长视频仍慢）；此时不要拆章节，可稍后重试/刷新域名。所有 5 个源已重新保存 1122/1125 并回读确认 examples 同步。
+
+### 12.14 261219 播放层五连修：直链探测、ConcatenatingMediaSource2 占位时长、JS 沙箱写文件、hex OOM、域名轮换缓存（v2.8.4）
+
+**背景**：v2.7 后用户复测两端仍「书源点播放无反应 / 电台 2001」。本节为最终根因与修法（全部 5 源 jsLib 同步，双端 1122/1125 保存回读一致）。
+
+#### (1) 间歇性 SNI 拦截让 HEAD 探测天然不可靠（电台 2001 真因）
+- 用户网络对媒体域名**间歇性拦截**：同一域名 HEAD/GET 有时 200 video/mp4、有时 200 text/html 拦截页（419B `<html><head>`）、有时 SSLHandshakeException、DNS 挂起 33.5s。HEAD 判「可直连」后播放器 GET 又被拦 → `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED 2001`。
+- **修法**：`_oneCanDirectMedia` 改 Range-GET（`j.get(u,{"Range":"bytes=0-255"},3000)`）+ **魔数校验**：206 时读 body 前 16 字节（0x47=TS / offset8 "ftyp"=MP4/M4A / ID3 / "#EXT" / 0xFF），200 时仅按 ct 放行（text/html|json|javascript 一律拒）；301/302/303/307/308 直接放行。
+- 探测结果持久化 `cache.put("one_dir_ok_"+md5(url), "1"/"0", 60)`（正负均 60s TTL）——避免每次播放都撞 DNS 挂起；探测与播放同一通道，结果才有意义。
+
+#### (2) ConcatenatingMediaSource2 的 initialPlaceholderDurationMs 只是占位时长
+- `AudioPlayService` 对 JSON 数组走 `ExoPlayerHelper.getMediaSource` → `ConcatenatingMediaSource2.Builder.add(source, 3000)`。查 Media3 源码：3000 仅在**源时长未知时当占位**；本地 MPEG-TS 无时长元数据 → 时间线窗口=3 秒（播放/seek 全错）。
+- **修法**：返回单个 `file://` 走 `localMediaItem` 分支（`MediaItem.fromUri(File(path).toUri())`），JSON 数组只留给真正的多文件连播。
+
+#### (3) Legado JS 沙箱屏蔽全部文件写类
+- 实测：`java.io.File`/`FileOutputStream`/`RandomAccessFile`/`FileWriter` 全部 `[JavaPackage xxx] 不是函数`（java.nio.file.Paths 同），而 `java.lang.String`/`java.math.BigInteger`/`java.util.ArrayList`/`java.io.StringReader`/`ByteArrayOutputStream` 可用。
+- **结论：JS 侧唯一写文件通道是 `java.downloadFile(hexString, url)`**；`md5Encode16(s) = md5hex(s).substring(8,24)` 可用 jsLib 的 _oneMd5 复刻，downloadFile 文件名=`md5Encode16(url)+"."+type`。
+
+#### (4) downloadFile hex 通道的 OOM 边界（check_source 撞出来的）
+- 合并 TS 旧实现把所有段 hex push 进数组再 `join("")`：33MB 电台 join 出 **67MB 字符串** → `Failed to allocate a 67162696 byte allocation` OOM。
+- **修法**：放弃合并 TS，电台改走与视频相同的「分段文件 + 本地 m3u8」（每段 hex 有界）；单段明文 >24MB 直接 `throw "bigseg"` 保险闸（宁可不播不 OOM）。`_oneHlsToLocalTs` 已删除。
+
+#### (5) eval_js 作用域陷阱：jsLib 独立作用域里 raw `java.*` 是 JavaPackage
+- `eval_js` 预置已保存源的 jsLib，但 jsLib 函数闭包在**独立作用域**：raw `java.readFile` 解析成 JavaPackage → 静默失败 → 缓存校验永不命中（同一函数 eval 里 14s 重解密、规则期 0.02s 命中，`String(fn)` 反编译源码完全一致）。
+- 规则期 jsLib 与规则 `<js>` 合并为同一脚本同一作用域，raw `java.*` 正常。
+- **教训**：jsLib 内所有 java 调用统一走 `_J/_C` 包装（`_oneBind` 显式绑定）；排查「eval 与规则行为不一致」先看作用域。
+
+#### (6) HLS 域名轮换 → 缓存键必须「路径化」
+- bootstrap 的 audio_hls/video_hls 域名轮换：同一内容换 host 后 md5(完整URL) 缓存键失配 → 重复解密（全能版 36s vs 电台 0.07s 的怪象）。
+- **修法**：缓存键与 downloadFile 命名都用「去 host 的路径」：`ck = "one_hls_local_v4_"+md5(path)`；downloadFile 命名传合成 URL `"https://one.local"+path+',{"type":…}'`（合成 URL 只用于命名，不联网）。附带收益：电台版/全能版同一文章共享同一份解密缓存。
+
+#### (7) article/detail 与列表接口字段差异（全能版电台）
+- 电台 `article/detail` **不返回 encrypt_path/audio_hls**（在 `audio/list` 里）；全能版 req.id 瘦数据路径因此没有加密线路 → 探测 33s 后返回直链。
+- **修法**：mid===5 时用 `_oneAudioFind(id)`（audio/list 全量缓存）补 `encrypt_path/audio_hls` 再构建线路。
+
+#### (8) 缓存优先 + 261219 实测数据
+- 规则顺序改为：**本地缓存命中 → 秒回**；无缓存才探测直链（探测前 toast）；直链全挂才本地解密（toast 进度 25/50/75%）。
+- 实测：电台 27 段 4.6MB 全新解密 14.3s（带宽 ~0.33MB/s）；缓存命中 0.02~0.9s；视频 5 段 7.3s；串行 4 段 2.0s vs 并发 8 段 4.2s（同带宽，并发不提速，chunk=4 足够）。
+- check_source 三源：全能版校验超时 180s（验证链路太长）、video/radio OOM（见 (4)）——app 型源 check_source 结果仅供参考，以 debug_source + 真机播放为准。
+
+### 12.15 261219 v2.9 用户实测闭环：本地优先 + 播放顺序开关
+- 用户复测拿到决定性报错：电台 toast `音频播放出错 ERROR_CODE_IO_NETWORK_CONNECTION_FAILED 2001`，堆栈 `HttpDataSource$HttpDataSourceException → SSLHandshakeException: SSL handshake aborted: Connection reset by peer`——**播放器当时在拉远程直链**；同时确认「视频短视频解析之后可以播放」→ **本地 m3u8 + GSY/HlsMediaSource 路径真机可用**（此前从未被真机播放验证过）。
+- 结论：SNI/DNS 拦截是**概率性**的——探测单次 GET 通过 ≠ 播放器多条连接都能过；直链优先不能做默认。
+- v2.9 顺序改为：缓存命中秒回 → 未缓存默认本地解密（toast 进度/分钟估计）→ 解密失败才探测直链兜底；登录面板新增「▶️ 播放顺序」开关（`source.put('one_play_order')`，local/direct，`FQ_orderBtn()` 动态标签 + `reLoginView()` 刷新），网络好的时候可手动切「直链优先」。
+- 长视频全量解密在本网络 539 段需 5~30 分钟，用户判定「太慢」→ 引出 v3.0。
+
+### 12.16 261219 v3.0：长视频分段章节修正版 +「Sigma 内联清单」方式适用性结论
+- 用户指定参考「麻豆短剧（Sigma 内联清单）」源的播放方式。其原理：ruleContent 拉取**解密后的 m3u8 文本**，校验分片全是 https 原址后 base64 内联成 `data:/stream.m3u8?;base64,<payload>` 直接给播放器，播放器自己流式拉取明文分片（秒开、长视频无感）。
+- **适用性实测结论（对 ONE 不成立）**：ONE 的 HLS 分片与 m3u8 在服务端都是 AES/ECB 密文（实测原始分片首字节 0x26、m3u8 首字节 0xbd，解密后才是 0x47 TS），Legado 播放器无法边播边做 ECB 解密；ONE 也没有麻豆那种 `m3u8/decode` 服务端代理；明文 MP4 只存在于被 DNS 劫持的 video/vplay/vdl 域名（http 明文端口同样被劫持返回拦截页）。→ **Sigma 式流式对 ONE 物理不可行**，最接近的等价物是分段章节。
+- v3.0 修正版分段（区别于被否的 v2.5）：
+  - TOC 对 segN>20 的视频按 12 段/章拆分（每章 ≈2 分钟内容 ≈ 13.6MB），章节 link 数据内嵌 `{type,lines,segStart,segCount,segTotal}`；segN 结果缓存 `one_hls_segn_<md5(path)>` 6h，探测失败自动重试一次，仍失败则回退整片章节。
+  - ruleContent 见 `segStart/segCount` 时直接 `_oneHlsToLocalRange(hls,"video",start,count)`（缓存键 `one_hls_local_v4_<md5(path)>_<start>_<count>` 天然按章隔离）；失败才回退原全片流程。
+  - **v2.5 串台根因定位**：分段映射经逐一校验——chunk0 首段=远端 jU2Z-00000.ts、chunk12 首段=远端 jU2Z-00012.ts，本地文件名 = `md5Encode16("https://one.local"+path+',{"type":"ts"}')`，与分段一一对应；两个分段返回不同 m3u8、不同分片文件，串台不可能复现（v2.5 应是当时章节 link 数据/缓存键构造缺陷所致）。
+  - 播放体验：首次等待 ≈ 10~26s（视带宽 0.6~1.9MB/s），播完自动下一章（间隙 = 下一章解密时长，约 8~26s）。
+- 调试技巧：给 ruleContent 造分段调试键 = `--data:;base64,<b64({"type":"video","segStart":N,"segCount":12,"lines":[{enc 线路}]})>,{"type":"onevch"}`。
+
+### 12.17 261219 v3.1：自适应分段（首章 4 段秒开）+ 分片清单解析缓存
+- 用户仍嫌慢 → 首章只解密 **4 段（≈4.5MB）**：真机实测 **4.9 秒开播**（含 m3u8 抓取解密），后续章节每章 12 段（实测 10.0s）。TOC sizes=[4,12,12,…]，标题首章「▶ 标题」、续章「▶ 标题 · 续N」。
+- `_oneHlsPrepare` 增加**解析缓存**：`one_hls_entries_<md5(path)>` 存 `{entries:[{p(path),d}],mapUri(path),maxDur}`（TTL 6h），读缓存时把路径重写到当前会话首选 host；仅 `!maxSeg` 时走缓存。收益：每章加载少一次 m3u8 网络请求（还消除了 m3u8 抓取的偶发 46s 抖动点）。
+- 调试键注意：lines 必须是**数组**（写成对象会静默返回空内容）。
+- 背景预取不可行的结论：SourceCallBack 只有 UI 事件（click/addShelf/saveRead/START_READ/END_READ），VideoPlayerActivity 仅 END_READ（退出时）与 callBackBtn（自定义按钮点击），无章节切换事件 → 无法在播放期间预解密下一章。
