@@ -113,3 +113,50 @@ var WHY="search";                           // 强制原因（""=全站切换）
 ---
 
 *本文依据 2026-12-20 双端 LAN/WS 真机实测与本地 QuickJS 单测沉淀；站点 `var WHY="search"` 说明站方把土盾当作搜索专用风控，未来扩盾（WHY=""）时本源 ruleContent 已带同款防御。*
+
+---
+
+## 9. 姊妹站实测：追更社 aichengrenduanju.net（261220）——盾范围漂移 + 聚合剧动态多线路
+
+> 成品：`examples/追更社_aichengrenduanju.net_订阅源.json`（同引擎克隆改造，前缀 CRDJ_→ZGS_）。
+> 双端 LAN 1122/1125 保存回读 ALL MATCH（LT 31 键 / E 30 键），WS 1123/1126 列表+正文全链路通过，LT/E 搜盾真机验证通过。
+
+### 9.1 站点档案（同 ag3 引擎的姊妹站）
+
+- 站名「追更社 - 成人 AI 短剧、漫剧在线观看」；三频道 / `/videos` 字母索引 / `/tags` 69 标签 6 组与夜果完全同构。
+- ★**同引擎不等于同数据**：`重生` 的 slug 是 `zhong-sheng`（夜果为 `chong-sheng`）——发现入口必须从站点 `/tags` 页实时提取，**不要克隆姊妹站的 sortUrl**。
+- 首页无分页导航条，但 `/page/N` 归档流有效（204 卡/页）⇒ sortUrl 加「最新发布」入口。
+- 卡片页**不带**全站 tlist 尾巴（与夜果不同）；解析仍按「有卡片只收卡片，没卡片才收 tlist」优先级，天然兼容两种形态。
+- 列表封面两种形态并存：稳定路径 `/upload/imgN_0.webp` 与 token 路径 `/get_file_php/st/*.jpg`，都免 Referer；★**图片路径不受盾门槛**（无 `__ab` cookie 也能拿，cookie 过期时列表封面照常显示）。
+- 详情页 li 属性比夜果多 `data-vtt`（sprite 缩略图预览轨，非文字字幕）与 `data-sprite`，本期未启用。
+
+### 9.2 ★盾范围漂移：search-only → 全站（WHY "search" → ""）
+
+- 同一天实测漂移：03:30 全站无盾直连 → 04:05 任意路径（含 /、/contact、/page/1、/section/*）全部 200+挑战页（WHY=""）→ 04:11 真机列表又无挑战（LT/E 均 0.1~0.2s 内解析完，未触发 PoW）。
+- 判据不变：`/__ab/verify` + `var TOKEN=`（**WHY 可为 "search" 或 ""**，空=全站切换）；DIFF=4。
+- **结论：同族站盾范围是运行时状态，规则必须在 ruleArticles 与 ruleContent 两端都带 ensurePass**（本方法 v1.0 已如此，直接继承，扩盾不断链）。
+- `__ab` cookie 本次实测 **Path=/ Max-Age=43200（12 小时）**，比夜果的 15 分钟长得多；`r=` 参数接受**任意 path+query**（分类页过盾实测通过，非仅 /search）。
+
+### 9.3 ★聚合剧双形态剧集与动态多线路（本次最大新知）
+
+- **同一 `/videos/<slug>` 在两次请求间可返回不同变体**：金麟无 cookie 时返回「2048原创巨作 - 金麟岂是池中物」36 集全 hj 源；带 cookie 时返回「金麟岂是池中物」hj 32 + hg 36 共 68 个 li。⇒ 正文缓存后站点数据变化属正常，播放器自愈兜底。
+- epl 列表混入多个**源族**（`data-key` 前缀 /hj、/hg、/jp、/ah…），**同集号出现两条镜像 mp4（实测时长 201s vs 202s，同内容不同源）**。
+- 解法（parseDetail v2）：按 data-key 前缀把 epl 分组成 `routes[]`（线路内按集号+key 去重、集号排序）；单源=1 条线路标「MP4 · 直连」，多源=「线路一 · 32集 / 线路二 · 36集」式标签。
+- 播放器对应升级（模板 base64 内）：
+  - 动态路线按钮 + 每剧线路选择记忆（`zgs_rt_<title>`）；
+  - 切线路就近集号映射（本线路无该集号时落到 ≤n 的最近集）；
+  - **跨线路自动连播**：本线路播完 `nextAcrossRoutes` 自动到其它线路找 n+1（无精确 n+1 则取最小的 >n 集）并 Toast 说明；
+  - **heal 按当前线路 fam 过滤**：重取页面后同集号可能匹配两条源，必须用 `data-key` 前缀锁定当前线路的 mp4，防修错源。
+- 抽样 12 部频道剧全为单源（hg/hj/jp 单族）；聚合双源剧在 /videos 索引里出现。⇒ 多线路支持是「如有才渲染」，单源剧 UI 不劣化（与夜果完全一致的「MP4 · 直连」形态）。
+
+### 9.4 交付与验证
+
+- 无登录、无发布页（contact 页带 cookie 复核过）→ `loginUrl`/`loginUi` 整字段不写。
+- 双端保存回读 ALL MATCH；WS 列表（131/133 条、ruleNextPage 回显 PAGE 模板）+ 正文（播放器 HTML 输出）全链路通过；E 版正文 `≡获取成功` 显示源主键为已知日志差异（见 91porna 文档）。
+- 搜盾真机验证（临时 sortUrl 变体法）：LT 获取列表 0.5→2.7s（PoW+verify+重取）、E 06.07→07.46s（1.4s），列表均为 2 条（48 卡去重后金麟）→ 验完恢复正式版并回读。
+
+### 9.5 ★订阅源保存通道结论（新，与书源不同）
+
+- **MCP `save_source` 只认书源**：校验的是 `bookSourceUrl`/`bookSourceName`（传订阅源的 `sourceUrl`/`sourceName` 报「源名称和 URL 不能为空」）；整体传对象报 Gson `Expected BEGIN_OBJECT but was STRING`。⇒ **订阅源（rssSource）只能走 LAN `POST /saveRssSources`（body=数组）**，MCP 只能用于书源。
+- LAN `GET /getRssSource?url=` 回读带 **`{"data":{...}}` 包裹层**（261220 实测，LT/E 同）⇒ 比对前必须解包 `data`，否则 31 键全部误判 diff。
+- LT 回读比 E 多运行时字段 `enableReadRecord`（31 键 vs 30 键差异的又一实例，属预期）。
