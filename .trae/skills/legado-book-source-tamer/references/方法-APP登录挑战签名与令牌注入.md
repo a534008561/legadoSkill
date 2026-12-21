@@ -322,3 +322,87 @@ function BLN_loginUi() {
 LT 版 `parseLoginUi` 同样 `GSON.fromJsonArray(json)`，返回字符串双端通用。
 
 **排查顺序**：面板空白 → ① `eval_js` 里 `typeof BLN_loginUi()` 是否 `string`；② 是否 `JSON.parse` 能过；③ 再查 loginUrl 是否为空、是否有 `function login(){}`。
+
+---
+
+## 17. ★★★ 2.1.8 设备签名（X-BN-* / P-256 ECDSA）与旧源迁移修复（261221）
+
+> 蓝本：哔哩轻小说 2.1.8（versionCode 85）`com.linovelib.bilinovel` → 书源「哔哩轻小说API」v2
+> 触发：软件更新后旧书源登录不了、搜索/详情/目录/正文全用不了
+> 验证：LT `check_source 1/1` + 搜索→详情→目录→正文全链路；E WS 1126 搜索→详情→目录→正文全链路；
+>      LT 1122 / E 1125 落库回读一致（示例 `examples/哔哩轻小说_APP接口api.readpai.com.json`）
+
+### 17.1 变化：登录下发接口与带 Authorization 的请求都要 X-BN 设备签名
+
+dex 定位：`Lcom/linovelib/bilinovel/http/Retrofit/DeviceProofInterceptor;` 与 `Lcom/linovelib/bilinovel/security/DeviceProof;`
+
+- 触发范围：`DeviceProofInterceptor.issuance` = `/client/bilinovel/user/login/challenge`、`/user/login`、`/user/register` 三条接口**无论是否带 Authorization 都签**；
+  其他接口仅在 `Authorization` 头存在时签；无 Authorization 且非 issuance 直接放行（不签）。
+- 签名头：
+  - `X-BN-Device-Key`：P-256 公钥 SPKI DER 的 `base64url(无=)`
+  - `X-BN-Nonce`：32 位 hex（`UUID.randomUUID().toString().replace("-","")`）
+  - `X-BN-Time`：秒级时间戳字符串
+  - `X-BN-Signature`：`SHA256withECDSA`（DER）签名 → `base64url(无=)`
+  - `App-Version-Code: 85`、`App-Version-Name: 2.1.8`、`X-App-Distribution: direct`、`X-App-Package-Name: com.linovelib.bilinovel`
+- 签名串（`\n` 连接共 11 行，**逐行精确**）：
+```
+BN-DEVICE-1
+<METHOD 大写，这里都是 POST>
+/client/bilinovel/<apiPath>                ← url path 去掉 /phone/api 前缀
+sha256(encodedQuery 原始串，不含 ?；无则空串)
+sha256(Content-Type 实际发送值)
+sha256(实际 body 字符串；空 body 为空串)
+sha256(Authorization 值；无则空串)
+sha256(公钥 SPKI DER 字节)   ← 注意这里是“原始 DER 的 sha256 hex”，不是 base64
+85
+<X-BN-Time>
+<X-BN-Nonce>
+```
+- 离线校验法：用抓包的 URL/query/body/token/公钥/签名，拿 Python cryptography `verify` 穷举 path 前缀与 query/content-type 候选，一次就能定死第 4 行其实是 **encodedQuery**（最初误以为是 host）、空 query 是 `sha256("")`。
+- JS 生成密钥/签名（Rhino 双端可用）：
+```js
+var kpg = Packages.java.security.KeyPairGenerator.getInstance('EC');
+kpg.initialize(new Packages.java.security.spec.ECGenParameterSpec('secp256r1'));
+var kp = kpg.generateKeyPair();
+var sg = Packages.java.security.Signature.getInstance('SHA256withECDSA');
+sg.initSign(kp.getPrivate()); sg.update(new Packages.java.lang.String(payload).getBytes('UTF-8'));
+var sig = Packages.java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(sg.sign());
+```
+
+### 17.2 设备密钥与 token 绑定（换钥匙 = 401）
+
+实测：同一 token 换一把新密钥签名请求 → `{"code":401,"msg":"登录状态已失效，请重新登录"}`；同钥匙同 token 正常。
+⇒ **私钥/公钥必须持久化**：存书源变量 `blnPriv`（PKCS8 DER base64url）与 `blnPub`（SPKI DER base64url），首登时生成，之后每请求用 `KeyFactory` 还原。
+⇒ 旧面板的「粘贴 32 位令牌登录」在 2.1.8 无意义（没私钥签不了），已删除。
+新 token 格式为 `D1.<hex>`；旧 1.9.6 的 32 位 hex 令牌会被忽略（`BLN_token()` 只认 `D1.` 且长度>40）。
+
+### 17.3 本次踩到的 7 个新坑（按踩坑顺序）
+
+| # | 坑 | 现象/根因 | 解法 |
+|---|---|---|---|
+| 1 | `java.post` 不传 Content-Type 时自动补 `application/x-www-form-urlencoded; charset=UTF-8` | 签名按空串/JSON 算 → 服务端 `403 设备签名无效` | 所有请求显式传 `Content-Type: application/json; charset=UTF-8`，签名用同一字符串 |
+| 2 | Legado AnalyzeUrl 的 POST 空白 body 走 `postForm("")` | URL options 里 body 为空时 Content-Type 可能被改写，签名失配 | URL 规则的 POST 一律给非空 body，`getNovelText` 用 `{}`；规则内直接 `BLN_post` 也统一非空串 |
+| 3 | 详情/目录/章节 URL 的 `@js:` 现签写法 | 纯 `@js:` 开头会被 `getAbsoluteURL` 当相对路径；`BookChapter.getAbsoluteURL()` 只对绝对 URL 原样返回 | 写成「`https://api.../path?blnAid=..@js:BLN_xxxReqNow(...,source)`」：前缀是完整 http URL 供 bookUrlPattern/取 id，`AnalyzeUrl.analyzeJs` 取 `@js:` 段求值后整段替换成「URL,{method,headers,body}」；可同步去掉详情/目录/正文的额外未签请求 |
+| 4 | E 版 `java.post(url,body,headers)` 第三参必须是 `Map<String,String>` | 传 JS 对象 LT 能跑，E 类型不匹配 | jsLib 与 loginUrl 统一 `new Packages.java.util.HashMap()` + `put()`（`BLN_toMap`/`BU_toMap`） |
+| 5 | E/LT 里「带 X-BN 但没有 Authorization」被服务端拒绝 | 匿名探索榜单时若先签名再发（无 token）→ `401 请使用登录设备重新登录`；而完全不带 X-BN 的匿名请求 200 | 无 token 且非登录下发接口时**不发 X-BN 头**（仅基础头）；有 token 或 issuance 才签名 |
+| 6 | 旧版残留：源变量里的 32 位旧 `blnToken` + CacheManager 里的旧 `loginHeader` | 旧 token 被拼进新签名请求 → `请更新客户端并重新登录`；旧 loginHeader 在 AnalyzeUrl 构造开头（`getHeaderMap` 先于 `@js` 求值）就被合并，URL @js 里再 `removeLoginHeader()` 来不及清当次 | ① `BLN_token` 校验 `D1.` 前缀；② `header` 写成 `@js:(function(){try{source.removeLoginHeader();}catch(e){} return JSON.stringify({...});})()`，在 headerMap 构建前清掉旧登录头（不发网络请求，合法） |
+| 7 | `getchapter`/`getNovelText` 缺 `X-App-Package-Name` → `501 当前客户端不兼容` | 与 1.9.6 的判断一致 | 公共头全局带 `X-App-Package-Name: com.linovelib.bilinovel` |
+
+### 17.4 loginUrl 独立副本
+
+`loginUrl` 环境不加载 jsLib（历史坑 4 已实锤），所以 panel 侧整套 P-256 签名/登录/测速/发布页逻辑用 `BU_*`/`BLNU_*` 前缀在 loginUrl 内复制一份；`loginUi` 返回 `JSON.stringify(rows)`（E 版要求）。
+面板按钮：① 登录（获取凭证→校验账号密码→保存令牌，分阶段 Toast）② 检查登录状态 ③ 退出登录；发布页/官网输入框（默认 `https://www.bilinovel.net`）+ 一键获取路线 + 测试延时（ms 写进线路按钮前置显示：`123ms · api.readpai.com ▶当前`）+ 线路切换按钮 + 打开官网 + 使用说明。发布页无备用 APP 接口，线路按钮只展示固定 `api.readpai.com`（已在书源注释写明，不伪造空线路）。
+`viewName` 动态文字函数 `BLNU_statusText()` / `BLNU_lineLabel()` 读 `source.getVariable()`，动作完成后 `java.reLoginView(false)` 重绘。
+
+### 17.5 发现页与搜索
+
+- 发现页 `exploreUrl` 用 `@js:BLN_explore(java,infoMap,source)`，5 个 select（频道=全部/日本/华文/Web/韩国、状态、动画化、字数、排序）+ 1 个 select（标签分类），各 select `action:'java.refreshExplore()'`；标签按 6 组分类做成二级标签项；无 emoji。
+- 每个发现项 `url` 也是「完整 http 前缀 + `@js:BLN_searchReqNow(<筛选JSON>,source,page)` / `@js:BLN_rankReqNow(...)`」，`page` 由 AnalyzeUrl.evalJS 绑定注入，翻页自动现签；`check_source` 与 `::URL` 都能直接跑。
+- 搜索 `searchUrl = @js:BLN_searchUrl(key,page,java,source)`，在 JS 内做 1.5s 温和节流（写 `blnSearchTs`），不主动探测站点限频；`concurrentRate: 1/500` 仅兜底。
+- 书源 URL 正则：`bookUrlPattern = blnAid=\d+`（详情 bookUrl 采用带 blnAid 前缀的现签复合 URL，正则仍精确命中且不会误伤搜索/发现 URL）。
+
+### 17.6 验收清单（本次全过）
+
+- LT MCP：`eval_js` 登录/面板函数/URL 构建/匿名榜单逐项；`check_source 1/1`；`debug_source` 关键词「病娇」「病娇猫猫」与 `::发现URL` 全链路（含 16 项目录、11 图插图章正文）。
+- E LAN：1125 保存回读全字段一致；WS 1126 `::榜单` 匿名 20 本、注入登录后搜索「病娇」20 本 → 详情 → 目录 16 → 插图正文全通。
+- 双端 LAN 保存后均做字段级回读。
