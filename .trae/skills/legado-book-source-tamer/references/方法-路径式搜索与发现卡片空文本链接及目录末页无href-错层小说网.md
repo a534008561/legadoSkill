@@ -93,3 +93,17 @@ return list;
 - `check_source` 1/1 通过。
 - 双端 LAN（LT 1122 带 `x-legado-token` / E 1125 免令牌）`/saveBookSource` 成功，`/getBookSource` 回读与本地源 24 字段 0 diff（仅多出运行时默认字段）。
 - E 版 WS 1126 `/bookSourceDebug`：`::分类/1.html` 全链路绿、`::?page=1` 84 条全绿、搜索「斗破苍穹」1 条 → 目录 1663 → 正文全绿。
+
+## 8. 列表封面补抓（261221 用户反馈「搜索和发现列表封面不显示」）
+
+- 根因：搜索 / 分类 / 榜单 / 全本页的 `.bookbox` HTML 完全没有 `<img>` / `data-src` / `background-image`；封面只在详情页 `.bookcover img` 里出现，且封面文件名是另一套 UUID，不能由书籍 UUID 推导（实测 `img.cuoceng.com/novel/bookCover/webp/{bookUuid}.webp` 返回 404）。所以列表封面必须从详情页取。
+- 方案：`ruleSearch.bookList` / `ruleExplore.bookList` 统一改成 `@js`：
+  1. 解析列表项成 JS 数组 `arr`（`n/u/a/k/w/i/c/l`）。
+  2. `fillCovers()`：对 `c` 为空的条目读 `cache.get('cc_cov_' + 绝对URL)`；未命中的 URL 批量 `java.ajaxAll(miss, true)`，逐个取 `String(rs[j].body())` → Jsoup.parse → `.bookcover img@src` 取封面，并顺带用 `.booktag a.blue@text` 取分类。
+  3. 写缓存 `cache.put(key, JSON.stringify({c:cv,k:kd}), 604800)`（7 天）；读时兼容旧的纯 URL 缓存值（`c.charAt(0)==='{'` 分支）。
+  4. 返回 `new Packages.java.util.ArrayList()`，每项 `JSON.stringify(arr[z])`；字段规则全部用 `$.n / $.u / $.a / $.k / $.w / $.i / $.c / $.l`（LT / E 两版通用）。
+- 坑 1：`java.ajaxAll(urls, true)` 返回 Java `StrResponse[]` —— `rs.length` 可用、`rs[j]` 取值、**正文必须 `rs[j].body()`**（直接 `String(rs[j])` 只有约 117 字符的响应头摘要，不是 HTML）；返回顺序与入参一致（实测 3 本与 12 本标题-封面一一对应）。
+- 坑 2：`fillCovers()` 写完必须真的调用 —— v2 初版在 `ruleSearch.bookList` 里漏了 `fillCovers();`（`ruleExplore` 两处都调了）。现象：搜索列表 12 条但封面空，且列表解析耗时没有增加（没有任何补抓请求）。检查解析耗时是否包含补抓时间 / 临时加 `java.log` 即可一分钟定位。
+- 坑 3：缓存值升级成 JSON 后仍要兼容旧纯 URL 值，否则旧缓存条目会被跳过或取错。
+- 性能：首次加载 12 本需补抓 12 个详情页，调试实测 3~12 秒（随站点波动）；同一本书缓存命中后 0.1~0.5 秒。`concurrentRate` 从 1/800 临时改 4/1000 实测对 `ajaxAll` 没有提速（瓶颈是站点/CF 响应，不是并发限速），最终保持 1/800。
+- 实测：LT MCP debug 搜索「斗破苍穹」→ 1 条带封面 + 分类「玄幻」；分类发现 12 条 → 首条带封面；再次进入缓存秒开；`check_source` 1/1；E WS 1126 搜索与分类发现同样带封面。双端 LAN 1122 / 1125 回读 0 diff。
