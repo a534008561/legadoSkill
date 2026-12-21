@@ -1,0 +1,59 @@
+{
+  "bookSourceComment": "部落读书 m.bldushu.com（手机版）\n备用域名：weizunsyxs.com（仅页脚提示，未发现独立网址发布页）\n发现：频道(男频/女频/榜单/全本)+排序 select + 分类按钮（规则无 emoji）；\n搜索：POST /search.html，站点提示间隔 30 秒，已内置 31 秒节流（不要频繁搜索）；\n无需登录；正文分页由 nextContentUrl 自动拼接，已过滤页内提示/广告行。",
+  "bookSourceGroup": "小说",
+  "bookSourceName": "部落读书",
+  "bookSourceType": 0,
+  "bookSourceUrl": "https://m.bldushu.com",
+  "bookUrlPattern": "https?://(?:m|www)\\.bldushu\\.com/info_\\d+\\.html",
+  "customOrder": 0,
+  "enabled": true,
+  "enabledCookieJar": true,
+  "enabledExplore": true,
+  "exploreUrl": "@js:(function(){\n  var chs=['男频','女频','榜单','全本'];\n  var ch=chs[0];\n  try{var im=infoMap['频道'];if(im&&chs.indexOf(String(im))>=0)ch=String(im);}catch(e){}\n  var sorts=[['0','默认'],['allvisit','总点击'],['monthvisit','月点击'],['weekvisit','周点击'],['allvote','总推荐'],['monthvote','月推荐'],['weekvote','周推荐'],['goodnum','总收藏'],['size','字数'],['postdate','入库']];\n  var snames=[];\n  for(var i=0;i<sorts.length;i++)snames.push(sorts[i][1]);\n  var sn=snames[0];\n  try{var iso=infoMap['排序'];if(iso&&snames.indexOf(String(iso))>=0)sn=String(iso);}catch(e){}\n  var sv='0';\n  for(var j=0;j<sorts.length;j++){if(sorts[j][1]===sn)sv=sorts[j][0];}\n  var out=[];\n  out.push({title:'频道',type:'select',chars:chs,default:ch,action:\"java.toast('已切换频道：'+infoMap['频道']); java.refreshExplore()\"});\n  if(ch==='榜单'){\n    var RK=[['allvisit','总点击'],['monthvisit','月点击'],['weekvisit','周点击'],['allvote','总推荐'],['monthvote','月推荐'],['weekvote','周推荐'],['goodnum','总收藏'],['size','总字数'],['postdate','最新入库'],['lastupdate','最近更新']];\n    for(var r=0;r<RK.length;r++){\n      out.push({title:RK[r][1],url:'https://m.bldushu.com/'+RK[r][0]+'/',style:{layout_flexGrow:1,layout_flexBasisPercent:0.3}});\n    }\n    return JSON.stringify(out);\n  }\n  out.push({title:'排序',type:'select',chars:snames,default:sn,action:\"java.toast('已切换排序：'+infoMap['排序']); java.refreshExplore()\",style:{layout_wrapBefore:true}});\n  var MALE=[['1','玄幻奇幻'],['2','武侠仙侠'],['3','都市生活'],['4','历史军事'],['5','游戏竞技'],['6','科幻未来'],['7','恐怖悬疑'],['8','其他类型']];\n  var FEMALE=[['9','古代言情'],['10','现代言情'],['11','幻想奇缘'],['12','游戏情缘'],['13','浪漫青春'],['14','言情美文'],['15','科幻灵异'],['16','其他类型']];\n  var arr=[];\n  if(ch==='女频'){arr=FEMALE;}\n  else if(ch==='全本'){\n    for(var a=0;a<MALE.length;a++)arr.push([MALE[a][0],'男·'+MALE[a][1]]);\n    for(var b=0;b<FEMALE.length;b++)arr.push([FEMALE[b][0],'女·'+FEMALE[b][1]]);\n  }else{arr=MALE;}\n  var st=(ch==='全本')?'2':'0';\n  for(var k=0;k<arr.length;k++){\n    out.push({title:arr[k][1],url:'https://m.bldushu.com/library/'+sv+'_'+arr[k][0]+'_'+st+'_1.html',style:{layout_flexGrow:1,layout_flexBasisPercent:0.3}});\n  }\n  return JSON.stringify(out);\n})()",
+  "header": "{\"User-Agent\": \"Mozilla/5.0 (Linux; Android 10; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\", \"Accept-Language\": \"zh-CN,zh;q=0.9\"}",
+  "lastUpdateTime": 1797875885080,
+  "loginUrl": "",
+  "respondTime": 180000,
+  "ruleBookInfo": {
+    "name": "@css:.novelmeta dt.name@text",
+    "author": "@css:.novelmeta a[href^=\"/writer/\"]@text",
+    "kind": "class.breadcrumb@tag.a.1@text",
+    "coverUrl": "@css:.noveldetail .cover img@src",
+    "intro": "@css:.synopsis dd@html",
+    "lastChapter": "@css:.novelmeta a[href^=\"/ml_\"]@text",
+    "wordCount": "class.metarow.1@tag.span.1@text##^字数：##",
+    "tocUrl": "@css:.actionbar a.btn-start@href"
+  },
+  "ruleContent": {
+    "content": "@css:#chaptercontent@html##<p>(?:追更防走丢|本章节未完|喜欢)[\\s\\S]*?</p>##",
+    "nextContentUrl": "@js:(function(){\n  var h=String(result||'');\n  var m=h.match(/<a[^>]*title=\"下一页\"[^>]*href=\"([^\"]+)\"[^>]*>/)||h.match(/<a[^>]*href=\"([^\"]+)\"[^>]*title=\"下一页\"[^>]*>/);\n  if(!m)return '';\n  var u=m[1];\n  if(u.indexOf('http')!==0){\n    var b=String(baseUrl||'https://m.bldushu.com');\n    var o=(b.match(/^https?:\\/\\/[^\\/]+/)||[])[0]||'https://m.bldushu.com';\n    u=o+(u.charAt(0)==='/'?'':'/')+u;\n  }\n  return u;\n})()"
+  },
+  "ruleExplore": {
+    "bookList": "@css:.bookbox, .ranklist li",
+    "name": "@css:.bookname a, .col-title a@text",
+    "author": "@css:.author, .col-author@text##^作者：\\s*|\\s*·[\\s\\S]*$##",
+    "bookUrl": "@css:.bookname a, .col-title a@href",
+    "coverUrl": "@css:.bookimg img@src",
+    "kind": "@css:.col-sort@text##[\\[\\]]##",
+    "lastChapter": "@css:.update a@text"
+  },
+  "ruleSearch": {
+    "bookList": "@css:.bookbox",
+    "name": "@css:.bookname a@text",
+    "author": "@css:.author@text##^作者：\\s*|\\s*·[\\s\\S]*$##",
+    "bookUrl": "@css:.bookname a@href",
+    "coverUrl": "@css:.bookimg img@src",
+    "intro": "@css:.intro_line@text##^简介：##",
+    "lastChapter": "@css:.update a@text",
+    "checkKeyWord": "都市捉妖人"
+  },
+  "ruleToc": {
+    "chapterList": "@css:.sectionbox dl dd a",
+    "chapterName": "text",
+    "chapterUrl": "href",
+    "nextTocUrl": "@js:(function(){\n  var h=String(result||'');\n  var m=h.match(/<a[^>]*href=\"([^\"]+)\"[^>]*>\\s*下一页\\s*<\\/a>/);\n  if(!m)return '';\n  var u=m[1];\n  if(u.indexOf('http')!==0){\n    var b=String(baseUrl||'https://m.bldushu.com');\n    var o=(b.match(/^https?:\\/\\/[^\\/]+/)||[])[0]||'https://m.bldushu.com';\n    u=o+(u.charAt(0)==='/'?'':'/')+u;\n  }\n  return u;\n})()"
+  },
+  "searchUrl": "@js:(function(){\n  var q=String(key||'').replace(/^\\s+|\\s+$/g,'');\n  var last=0;\n  try{last=parseInt(String(source.get('bld_search_last')||'0'),10)||0;}catch(e){last=0;}\n  var wait=31000-(Date.now()-last);\n  if(last>0&&wait>0&&wait<=31000){try{Packages.java.lang.Thread.sleep(wait);}catch(e){}}\n  try{source.put('bld_search_last',String(Date.now()));}catch(e){}\n  return 'https://m.bldushu.com/search.html,{\"method\":\"POST\",\"body\":\"369koolearn='+encodeURIComponent(q)+'\",\"headers\":{\"Content-Type\":\"application/x-www-form-urlencoded\",\"Referer\":\"https://m.bldushu.com/\",\"Origin\":\"https://m.bldushu.com\"}}';\n})()",
+  "weight": 0,
+  "concurrentRate": "1/500"
+}
