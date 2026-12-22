@@ -1,0 +1,142 @@
+# 方法 · 蜜橘视频：FNV-1a PoW 安全跳转 + 镜像随机落地子域 pin + 三套模板(dr-*) + 多形态播放器
+
+> 站点：`https://xn--1107-4com-gn9pt9pkt6cfa923hbxn8j1g.mmo164.shop/`（订阅源名「蜜橘视频」）
+> 类型：`type=0` + `articleStyle=1` 自绘 HTML 播放器（WebView）
+> 成品：`examples/蜜橘视频_mmo164.shop_订阅源.json`（LT 1122 / E 1125 保存回读一致，WS 列表+正文验证）
+> 261222 实测；LT(LegadoTeam) 与 E(Luoyacheng/legado-E) 双版本兼容。
+
+## 1. 站点结构与登录
+
+- 主站 `mmo164.shop` 301/302 → `mmo194.shop`；发布页 `https://av.avav2.lol/` 跳微软 Sway 防迷路页（`sway.cloud.microsoft/...`），列出资源镜像：
+  - `cc.tianlai68.cfd`、`aa.lusevip48.cfd`、`bb.qingse48.cfd`、`ww.wowo68.cfd`、`91.taohua48.cfd`、`av.mimi48.cfd`、`av.papa48.cfd`。
+  - 沙盒直连 Sway 被重置，面板内置上述 7 站兜底；发布页解析会尝试 Ajax → targetUrl → 内置 WebView。
+- 游客免登录即可搜索、看分类、播放（注册仅用于收藏/留言），所以登录面板**不放账号密码框**，只放线路/发布页/测速/分类/搜索频道/状态检查。
+- 搜索：`/?m=search&u=<ch>&k=<encoded key>&p=<page>`，游客可用，按单频道搜索；实测「绿帽」单页 50 卡、第2页内容不同。**不要主动探测搜索频率**，用户担心风控。
+- 发现：`sortUrl` 默认内置 31 频道 / 471 分类（2026-12-22 实测），面板「📁 获取全部频道与分类」可刷新；`ruleNextPage="PAGE"`。
+
+## 2. FNV-1a 安全跳转（PoW 闸页）
+
+站点部分请求返回约 4.6~6KB 闸页 HTML：
+
+```html
+... 0x811c9dc5 ... var c="<seed>" ...
+```
+
+求解与过闸：
+
+1. `MJG_isGate(html)`：`html.length < 15000 && html.indexOf('0x811c9dc5') >= 0 && html.indexOf('var c="') >= 0`。
+2. FNV-1a 32 位：`state=0x811c9dc5; state = (state ^ ch) >>> 0; state = (state * 0x01000193) >>> 0`（JS 可用位移展开乘法，避免大数/引擎差异）。
+3. 找最小 `n` 使 `FNV1a32(seed + ':' + n)` 的十六进制前缀为 `000`（等价 `(h >>> 20) === 0`）⇒ `jpp = seed + '.' + n`。
+   - 实测样例：`seed=1797915766.6520eeecb4cd.a8dc0c8486fb0c6c` ⇒ `n=1083`，哈希前缀 `0009ff78`。
+4. 请求当前 URL 加 `&mod=jump&jpp=encodeURIComponent(jpp)`（服务端下发 `jpp` cookie，约 10 分钟），然后再请求原 URL 即拿到正文。
+5. `MJG_fetchEx(jv, url, referer, timeout)` 内部最多循环 3 次求解；`java.connect(url+',{...}')` 可拿到最终 URL，返回体从 `r.body()`（或 `.body`）取；出错回退 `java.ajax`。
+
+## 3. ★镜像随机落地子域与「最终域名 pin」
+
+- 资源镜像（如 `aa.lusevip48.cfd`）每次 302 到**不同的落地子域**：
+  - `xn--1222-1luse...mmo194.shop` / `xn--1222-2luse...mmo194.shop` / `xn--1222-3luse...` / `xn--1222-4luse...` 等；
+  - 有时一次请求返回的落地域和下一次不同；jpp cookie 按落地域隔离，所以若继续用镜像 URL 反复过闸，会因 cookie 落在不同落地域而反复出闸。
+- **核心方案 = 把落地域 pin 到源变量**（`state.pin[String(state.base||'')]`）：
+  - 请求时优先用 `MJG_base(source)`：有 pin 用 pin，否则用 `state.base`（面板所选镜像/空=源 URL 主键），再否则用 `MJG_origin(source.sourceUrl)`。
+  - `header` 的 Referer 也用同一个 pin/base。
+  - 面板切换线路时设置 `state.base=站点根` 并删除该 key 的旧 pin。
+- **★Legado 规则层拿不到 OkHttp 自动跟随 301 后的最终 URL**（`baseUrl` 仍是发起 URL）。因此 `ruleArticles` / `ruleContent` 必须：
+  1. 先读状态判断 `pinned = state.pin[state.base||'']` 是否存在；
+  2. 当 `MJG_isGate(html)`、`html.length<2500` 或 `!pinned` 时，用 `MJG_fetchEx(java, furl, origin+'/', 15000)` 再抓一次；
+  3. 比较 `MJG_origin(furl)` 与 `MJG_origin(ex.url)`，不同就把 `ex.url` 的 origin 写入 `state.pin[key]`；
+  4. 用更新后的 `MJG_base(source)` 作为解析卡片/构建播放模型的 origin。
+  - 效果（WS 实测）：镜像列表 301 到 landing，卡片链接全部为 landing 绝对 URL；正文请求直接打 landing；`model.origin` 为 landing。
+- **`MJG_replaceHost(u, host)` 坑**：`MJG_origin()` 返回带 scheme 的 origin（`https://m3u8.73cdn.com`），若直接拼 `proto + host + path` 会得到 `https://https://m3u8...`（真机实测首条线路 URL 双协议）。修法：替换前 `host.replace(/^https?:\/\//i,'')`，并补单测锁死。
+
+## 4. ★三套列表模板与 DR 模板「频道导航只有 15 个」
+
+站点同一引擎出现三套页面模板（按入口/时间/A-B）：
+
+| 模板 | 卡片锚点 | 标题 | 图片/时间 | 频道导航 |
+|---|---|---|---|---|
+| 主站 `mj-*` | `a.mj-card` | `.mj-card-title` | `img` / `.mj-card-meta` | `.mj-tab`（31 个） |
+| 镜像 `ws-*` | `a.ws-card` | `.ws-card-title` | `.ws-thumb img` / `.ws-card-time` | `.ws-nav-box`（31 个） |
+| 镜像新版 `dr-*`（DR002） | `a.dr-card` | `.dr-card-title` | `.dr-thumb img` / `.dr-card-time` | `.dr-nav-item` **仅 15 个** |
+
+- `MJG_parseCards` 不要写死 `mj-card|ws-card`！改为通用类名匹配：
+  - 锚点 `class` 拆词，匹配 `(?:^|\s)(?:[a-z0-9]+-)?card(?:\s|$)`；
+  - 卡片内标题 `class="...card-title..."`（含 `dr-card-title`）；
+  - 图片仍取首个 `<img>` 的 `src`/`data-src`；日期用 `\d{4}-\d{2}-\d{2}`。
+- `MJG_parseNav` 本身按 href 模式扫描（`m=list&u=` / `m=actor&u=&k=`），类名无关，三套都能解析频道与分类；`m=actor` 归一化为 `m=list`（「热门女优」是列表页而非视频卡片页）。
+- **用户报「获取频道分类不全」的复合根因**：
+  1. 旧源 `mjFetch` 只抓当前频道分类，并硬过滤了 `javbus,javdb,javxx,zblive,18av` 5 个频道；
+  2. 旧面板只更新当前频道分类，未逐频道抓全 31 个；
+  3. ★新发现：DR002 镜像模板的顶部导航**只渲染 15 个频道**（`dr-nav-item` 15 个），但后端其余频道（实测 `u=dadi` 等）均可访问 —— 若 `getCats` 直接信任导航，就会只保存 15 个频道。
+- 修法：
+  - 默认 `sortUrl` 用内置全量 31 频道/471 分类；面板「获取全部频道与分类」逐频道请求并解析；
+  - `getCats` 解析导航后**与内置 31 频道目录 `MJG_L_CHANS` 合并**（保留内置顺序，导航同名只更新名称，导航多出的追加），再逐频道抓分类；这样 DR 模板下仍保存完整 31 频道；
+  - 不在规则里过滤任何频道；分类名加频道前缀「频道名 · 分类名」避免同名冲突；
+  - 面板 action 用 `MJG_L_src()`（先 `source` 再 `java.getSource()`），不假设 `source` 一定存在。
+
+## 5. 播放接口与各频道多形态线路
+
+- 先加载播放页（建立页面令牌/Referer），再调用：
+  `GET /?m=play_async&u=<ch>&k=<k>`（k 需编码；无 Referer 或未加载播放页会 403 `{"success":false,"error":"页面已过期，请刷新后重试","jg":"reauth"}`）。
+- `MJG_buildModel`：`play_async` 失败/`!success` 时自动重 fetch 一次播放页再重试。
+- 返回字段：`player{type,src,url}`、`video{title,img,pic,playurl,episodes,lines,magnets}`、`magnets`。
+
+各形态（均有 Node 真夹具测试 + 真机部分实测）：
+
+| 形态 | 识别/字段 | 线路与剧集 |
+|---|---|---|
+| `video.lines` 数组 | 如 `jp` 等 | 每个 line 一条路线，保留各自 episodes；`jp` 实测 3 集 |
+| `video.lines` 对象 | 如 `javxx` | key 2..5 → `线路2..5`，每个 url 是代理 m3u8（CORS `*`） |
+| `player.type=iframe` + `player.src=/player/index.php/...` | `sh`、`p91` 等 | 解析 `switchNode('默认'|'1号'...)`；请求 `?url=<param>&cdn=<node>&type=<ch>` 提取各节点 m3u8；同频道节点→CDN host 映射可缓存 `mj_nodemap_<ch>` 6h（sh 9 条、p91 4 条；首次缓存后只再请求播放器页 1 次） |
+| `player.type=iframe` + `src=/player/18avjx.php?opaque=...` | `18av` | 线路 1..4（`av18SwitchLine(N)`）；线路1 `window.dr18avSources=[{url:'.../play.php?numresolution=1080&id=...',q:1080},{q:720}]`，逐个抓出 m3u8 挂到 **`eps[0].qs`**（不是 route 顶层！）；其余线路取内层 iframe 的 `var hlsUrl="..."` |
+| 仅磁力 | `javbus`/`javdb` | `video.magnets` 含 `{name,link,size,date}`，播放器展示磁力列表；不要伪造直链 |
+| 直播 | `zblive` | 正常时 `player.url` 为 m3u8；离线视频会返回 `status:"offline"`/`player.type:"none"`，属于源站状态而非规则 bug |
+| 无播放源 | 部分 `p91404` | `player.type='none'`，提示暂无地址 |
+
+- `MJG_firstM3u8` 需兼容 JS 对象字面量中**未加引号的 `src: 'https://...m3u8'`**（18av 内页就是这种格式）。
+- 第 1 条「默认」线路常是 `m3u8.73cdn.com`，在部分网络会触发 CF 挑战；播放器内置 `HLS ERROR fatal → nextRouteAuto()` 自动切下一条（41/71/46/48/49/34/38 等 CDN 可用），也可手动点线路按钮。
+
+## 6. 自绘 HTML 播放器（type=0 articleStyle=1）
+
+- `ruleDescription` 必须留空，否则劫持正文成简介（旧经验仍适用）。
+- 模板以 base64 存 jsLib 常量，`MJG_renderPlayer` 解码后把 `JSON.stringify(model)` 注入 `<script type="application/json" id="mj-data">`（转义 `</`）。
+- 已实现并在真机 WebView 实测 DOM：
+  - 播放速度按钮 6 档：`1 / 1.25 / 1.5 / 2 / 2.5 / 3`（最高 3 倍速）；
+  - 线路按钮（多线路时显示，`线路名`，当前 `on`）；
+  - 清晰度按钮：若 `ep.qs` 多档（18av 实测 `1080p,720p`）用 qs；否则 HLS `MANIFEST_PARSED` 多 levels 动态生成（含「自动」）；
+  - 「连续播放（自动下一集）」勾选框；
+  - 剧集列表按钮（jp 实测 3 集；单集也显示）；
+  - 「重载当前」「刷新地址」按钮（刷新会重新执行同源 `play_async` 并重建线路）；
+  - 磁力列表（`#mv-magnets`，javbus 3 个链接实测渲染）；
+  - 状态栏 Toast / 遮罩提示 / 错误空态；线路失败自动重试下一条。
+- 季数切换：站点 API 没有季/season 字段，**不适用**（用户要求「如有」），不需要做假按钮。
+- HLS.js 优先加载 `model.origin + '/static/js/hls.min.js'`（同源，真机实测 `typeof Hls === 'function'`），再回退 jsdelivr / unpkg / zstatic。
+- 实测 DOM 检查方法：临时 BookSource 里带 jsLib，用 `java.webView(html, link, 'JSON.stringify({...DOM查询...})', false)`；sh 9 线路/6 倍速、jp 3 集、18av 4 线路+1080p/720p 按钮、javbus 3 磁力链接均通过。
+
+## 7. 面板/发布页/搜索
+
+- `loginUi` 为 V1 动态行（`@js:` 返回 JSON 数组）：说明、发布页输入框 `mjPub`、`🧭 一键从发布页获取网址路线`、`⏱ 测试延时`、`🔍 检查当前线路/登录状态（免登录）`、`↺ 恢复默认线路`、每个站点一行切换按钮（viewName 动态显示 `未测/123ms 域名 ●`，**ms 放文字最前面**防截断）、`📁 获取全部频道与分类`、搜索频道 `select`（31 个频道名）、状态 label、分类统计 label。
+- 各按钮 action 里 Toast 提示（`java.longToast`/`java.toast`）；`MJG_L_refresh()` 通过 `java.reLoginView` 刷新（try/catch）；`loginUi` 自身动态 viewName 每次渲染重跑。
+- 搜索频道默认 `sh`（雄狮），切换后 `searchUrl` 的 `u=` 随之变化；`searchUrl` 用 `@js:` 在 RSS URL 字段可用（实测/旧源验证），返回 `MJG_base(source)+'/?m=search&u=...&k=...&p='+page`。
+- 发布页抓取流程：Ajax 发布页 → 找 `targetUrl` 跳 Sway → 解析全部 URL → 过滤微软/sway/histats/失效 `avav*.lol` → 去重规整为根地址 → 与内置 7 站合并；失败用内置兜底并 Toast 说明来源。
+- 测速：逐站 `java.ajax(url,{timeout:8000})` 量耗时，失败记 -1；状态写入每个站点按钮文本。
+
+## 8. 双端/保存/调试的重要发现（261222）
+
+1. **MCP save_source 只认书源**；RSS 订阅源走 LAN `POST /saveRssSources`，body 必须是数组；`getRssSource?url=` 返回 `{ "data": {...} }` 需解包比对。LT 1122 带 `x-legado-token`，E 1125 无令牌。
+2. E 版回读少 `enableReadRecord` 字段（E 数据类没有该字段），属已知版本字段差异，不必强求。
+3. `deleteRssSources` 的 body 必须是对象数组 `[{"sourceUrl":"..."}]`，传字符串数组报「格式不对」；`deleteBookSources` 同理 `[{"bookSourceUrl":"..."}]`。
+4. 临时 BookSource 用于 MCP `eval_js` / `java.webView` 真机验证时：
+   - LAN `/saveBookSource` 的 `ruleContent` 是 **ContentRule 对象**，必须 `{"content":"@js:..."}`；传字符串会报「转换源失败」；
+   - 带完整 `jsLib`/`header` 保存后，MCP `eval_js` 绑该 `bookSourceUrl` 可直接调 `MJG_*`、`java`、`cache`、`java.webView` 验证；
+   - 验证完记得用 `deleteBookSources` 删除。
+5. **E 版 WS 也会推送最终正文 HTML 大帧**（实测 26593B，含 `id="mj-data"`），位于「内容页解析完成」之后；读取端不要只收前 25 帧或在解析完成日志处提前退出，要等到出现 `<html`+`mj-data` 或 close。之前“E 不推正文大帧”的说法至少在本版不成立（若偶尔没收到可重跑一次确认）。
+6. 临时镜像变体测试：用新 `sourceUrl`（如正式 URL + `?_mjt=mirror`）保存一份变体，避免污染正式源的 `state.pin`；`sortUrl` 临时返回镜像地址跑 WS（LT/E 均实测 301→landing、28 卡、正文 9 线路），验完 `deleteRssSources` 删除变体。正式源保持原 `sourceUrl` 以覆盖旧源。
+
+## 9. 已知边界/风险
+
+- 发布页微软 Sway 在部分网络不可达；内置 7 站已覆盖当前资源。
+- 站点随时可能再换模板（第四套类名）——卡片解析是通用 `-card`/`card-title` 匹配，分类导航按链接模式，不依赖固定前缀；若连 `-card` 都改掉需再适配 `parseCards`。
+- 73cdn 默认线路在某些网络有 CF 挑战；播放器自动切线路 + 手动线路按钮；如全部失败提示下拉刷新/"刷新地址"。
+- 站点有搜索频率风控风险，不要自动化快速连搜/探测；规则本身无搜索循环。
+- `javbus/javdb` 只有磁力，`zblive` 可能离线，`p91404` 部分无源，均按真实能力展示而非伪造。
+- 旧文章正文会被 Legado 缓存进 description；以后若改播放器模板，老文章仍旧 HTML，需要下拉刷新/删缓存（视频播放器是自绘 HTML，模板内再取实时地址的机制已支持“刷新地址”重新请求）。

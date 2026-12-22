@@ -352,3 +352,11 @@ var plain = dec.toString(CryptoJS.enc.Utf8);
 
 `/dh/index.html` 静态只有一行 `最新網址：r387.cc`，动态 `dh.js` 只有广告，无镜像。`r387.cc` 与 `r387.cc:58015` 实测均失败。
 线路池改为：TLS 证书 SAN 里 30 个 `x15*.com` 域名 → 批量探活筛出 10 个可用 → 写进 `X15_DOMS` 作为内置默认；发布页解析到的新域再与内置池合并。
+
+
+## 261222 追加：蜜橘视频（mmo164.shop）衍生的通用要点
+
+- 镜像/发布页每次 302 到**不同落地子域**时，`java.connect(url+',{...}')` 取最终 URL（`.url` 可能是方法或属性），并把最终 origin 以 `pin[baseKey]` 存进源变量；Legado 规则层的 `baseUrl` 拿不到 OkHttp 自动跟随的最终 URL，因此无 pin 时规则要主动 `fetchEx` 一次再解析，否则卡片链接会继续指回镜像并反复过闸。
+- 列表卡片解析不要写死 `mj-card|ws-card`——同一引擎有 `mj-* / ws-* / dr-*` 三套模板（`a.dr-card`、`.dr-card-title`、`.dr-thumb`）；用通用类名匹配 `-card`/`card-title`。DR002 模板的频道导航只渲染 15 个（后端 31 个都可访问），`getCats` 必须与内置全量 31 频道合并。
+- 自绘播放器可同时承接多形态线路：`video.lines` 数组/对象、iframe `switchNode` CDN 节点（缓存 node→host 6h）、18AV `dr18avSources` 多清晰度挂到 `eps[0].qs`（不是 route 顶层）、仅磁力频道展示磁力列表；播放器 DOM 实测可用临时 BookSource + `java.webView(html, link, 'JSON.stringify({...})', false)` 校验按钮数量/文字。
+- 详细站点机制与坑见 [方法-蜜橘视频FNV-PoW闸页与镜像随机落地pin及dr模板多形态播放器.md](方法-蜜橘视频FNV-PoW闸页与镜像随机落地pin及dr模板多形态播放器.md)。
