@@ -143,3 +143,41 @@
 - 站点有搜索频率风控风险，不要自动化快速连搜/探测；规则本身无搜索循环。
 - `javbus/javdb` 只有磁力，`zblive` 可能离线，`p91404` 部分无源，均按真实能力展示而非伪造。
 - 旧文章正文会被 Legado 缓存进 description；以后若改播放器模板，老文章仍旧 HTML，需要下拉刷新/删缓存（视频播放器是自绘 HTML，模板内再取实时地址的机制已支持“刷新地址”重新请求）。
+
+
+## 10. 261222 追加：zblive 直播全部只播 12 秒过渡视频（Doppio/Mouflon v2 HLS）
+
+### 症状与根因
+- 站点 zblive 直播（`u=zblive`）原规则只把 `player.url`（edge-hls `master/<id>_auto.m3u8?playlistType=lowLatency`）交给 Hls.js，结果所有直播都只播 12 秒：`#EXT-X-TARGETDURATION:12`、`#EXT-X-PLAYLIST-TYPE:VOD`、`#EXT-X-ENDLIST`，分片是 `cpa/v4/...chunk_000.m4s`——这是 doppiocdn 在客户端**未按协议带 `psch/pkey`** 时下发的广告/过渡占位流，不是真直播。
+- 真直播子清单必须带 `psch=v2&pkey=<pkey>`，且子清单里的分片 URL 是加密的（`#EXT-X-MOUFLON:URI:`），需要 `pkey→pdkey` + 反转 base64 + SHA-256 XOR 解出真实路径后替换占位 `media.mp4`。
+
+### 协议要点（Doppio / Stripchat Mouflon v2）
+1. **master**（`https://edge-hls.doppiocdn.com/hls/<modelId>/master/<modelId>_auto.m3u8?playlistType=lowLatency`）正常返回，含多行：
+   - `#EXT-X-MOUFLON:PSCH:v2:<token>`（通常 11 个候选 token；API `video.pkey` 对应第 1 个，也是子清单生效的 pkey）
+   - `#EXT-X-STREAM-INF:...,NAME="source|480p|240p"` + 变体 `media-hls.do.../<id>.m3u8?...&preferredVideoCodec=h264`
+2. **子清单请求**：给变体 URL 追加 `psch=v2&pkey=<pkey>`（**不带/带错则 200 返回 12 秒 VOD 广告清单**）。带对后返回真直播清单：`#EXT-X-TARGETDURATION:2`、`#EXT-X-PART-INF:PART-TARGET=0.500`、`#EXT-X-PART`、无 ENDLIST、MEDIA-SEQUENCE 递增。
+3. **v2 加密 URI 解码**：
+   - 子清单中每个 PART/完整分片前有一行 `#EXT-X-MOUFLON:URI:<url>`；其后的 `#EXT-X-PART:URI="https://media-hls.../media.mp4"` 或裸 `.../media.mp4` 是占位，必须替换。
+   - 在 URI 中找加密 token（当前样例为 22 字符 base64 块，位于 `_<seq>_<token>_<timestamp>[_partN].mp4`；**有 `_partN.mp4` 后缀时 token 不再是 `split('_')[-2]`，不要照抄旧索引，应按长度/base64 可解码性找块**）。
+   - `pdkey` 表（pkey→pdkey）：
+     ```json
+     {"Zokee2OhPh9kugh4":"Quean4cai9boJa5a","Zeechoej4aleeshi":"ubahjae7goPoodi6","Ook7quaiNgiyuhai":"EQueeGh2kaewa3ch","Fq6m2TO2ZeBkRPm9":"xb6di1NF9EFXHUwb","GrRncsoByZmsiT6L":"NigHYyOD9l4rvAEb","1Dzcc6OjP73LKbtI":"Y64UVwX5RrIWnOLp","N2oLovTIXb0o28Uj":"ABE7Sj8jh3oPM2ae","NTK9aqcLmNFMWrpQ":"tOcYOap4Ty1l9Jzb","7uUnbD0jMCB9GH32":"lzCQ6QBTnLpB0zMF","Ohi7eTRBpkAuML0l":"kExe29N2sLFrHGqu","OLzu7QlySkG2fVRn":"CsovScFH9VirSJ4Z"}
+     ```
+   - 解码：`reverse(token)` → 补 `=` 到 4 的倍数 → 标准 base64 解码 → 与 `sha256(pdkey)` 32 字节循环异或 → UTF-8/ASCII 得到 16 位真实片段名（如 `hK0TzvRWlpfdH9nt`），替换原 token。
+   - 真实分片地址 = 占位 `https://media-hls.doppiocdn.com/b-hls-30/media.mp4` 里的 `media.mp4` 替换成 `<modelId>/<modelId>_<seq>_<decoded>_<ts>[_partN].mp4`（即完整解码后 URL 去掉协议/主机，或直接用解码后的整条 URI 替换占位 URL）。
+4. **节点代理线路**：页面内联 `var streamData = {...}` 含 `zbProxyLines`（2/3/4 节点 `{host, group, exp, ses, endpoint}`，`endpoint` 形如 `https://drfd17216.mvcdn.cfd/player/zblivejx.php`）。代理规则：
+   `endpoint + '?action=proxy&target=' + encodeURIComponent(原地址) + '&exp=' + exp + '&ses=' + encodeURIComponent(ses)`
+   - 经代理取回 master 时，变体/MAP/RENDITION-REPORT URL 会被改写成带 `sig` 的代理 URL；**带 sig 的 m3u8 变体仍需解包 target 后补 `psch/v2/pkey` 再用自己的 exp/ses 重新包**（直接请求带 sig 的变体不会加 psch，仍会得到 12s 广告）；带 sig 的 mp4（MAP 等）可原样用。
+   - 经代理取回的 mp4 分片需按 MOUFLON 解码后的真实 URL 再包代理；本环境 `media-hls.doppiocdn.com` 直连 TLS 会 reset（OkHttp/沙盒均 reset），但 **Android WebView 内直连与代理都可用**（真机实测线路1直连/线路2代理都能播）。代理响应带 `Access-Control-Allow-Origin: *`，Hls.js fetch loader CORS 可用。
+   - 注意：分片 URL 时效极短，旧子清单里的 404 不代表解码错；**拿到子清单后要在几秒内请求最新分片**，且取末尾最新分片验证。
+5. **播放页数据**：`play_async` 的 `video` 有 `pkey/hlsUrls/hlsAutoUrl/modelId/isLive`，但 `zbProxyLines` 只在播放页 HTML 的 `var streamData = {...};` 中（`MJG_parseStreamData` 按 `var streamData` 找 `};` JSON.parse）。`streamData.apiKey === 'zblive'` 或 `u=zblive` 判定直播分支。模型里保存 `zb:{live:true,master,pkey,hlsUrls,lines}`，routes 生成 `线路1`（direct）与 `线路2/3/4`（proxy，带 endpoint/exp/ses/host），`eps=[{name:'直播',url:master}]`。
+6. **Hls.js 自定义 loader**（播放器模板内实现，不加载站点大体积混淆 MMP）：
+   - 用 `Hls.DefaultConfig.loader` 做 ES5 原型继承，重写 `load(context, config, callbacks)`：先变换 URL（媒体 URL 列表→master/子清单判 `/master/`，子清单补 `psch=v2&pkey=`；proxy 模式套代理；带 sig 的变体解包再补 psch），包装 `onSuccess`：master 文本里解析 `#EXT-X-MOUFLON:PSCH:v2:` 取 pkey/pdkey；子清单文本用 `zbRewriteChild` 解码并替换占位行（去掉 `#EXT-X-MOUFLON:*` 行）。
+   - Hls 配置 `enableWorker:false, lowLatencyMode:true, liveSyncDurationCount:2`；直播不写断点/不恢复进度；画质按钮由 HLS levels 自动生成（master 三档 → 自动/240p/480p/720p）。
+   - 模板自己实现纯 JS SHA-256（注意长度填充是 8 字节：`0,0,0,0, len>>>24, len>>>16, len>>>8, len`；少写一个 0 字节会算出错误 hash）。
+7. **播放器刷新地址**：zblive 的代理 ses/exp 在播放页 HTML 里，`play_async` 不含，点刷新应重新 GET `D.link` 解析 `streamData` 更新 `zbProxyLines/hlsAutoUrl/pkey` 并重建 routes；失败提示返回文章下拉刷新（CORS/无刷新令牌时正常降级）。
+8. **真机验证经验（java.webView 轮询）**：
+   - 临时 BookSource 绑定 `https://mjtest.local/`，把最新 `jsLib` 用 LAN `/saveBookSource` 更新（`ruleContent` 必须对象 `{"content":"@js:..."}`）；`eval_js` 里 `MJG_fetchEx(java, playLink, ref)` → `MJG_buildModel` → `MJG_renderPlayer(java, model)` 得 HTML，然后 `java.webView(html, playLink, pollJs)`。
+   - BackstageWebView 对 html 加载会反复执行 `pollJs`（`EvalJsRunnable`，间隔 200..1000ms 最多 30 次，结果非空/非 `"null"` 即停）。**未就绪时 pollJs 必须 `return null`**；若 `return ''`，Android `evaluateJavascript` 返回 `""""` 被当成有效结果立即结束（会误以为秒返回空）。就绪后 `return JSON.stringify({...})`。
+   - 实测：线路2（代理）`t=17s,rs=4,dur=22.5s` 持续增长、无错误、路由按钮 `线路1,线路2*,线路3,线路4`、清晰度 `自动*,240p,480p,720p`；线路1（直连）`t=14.7s,dur=20.9s` 同样正常（>12s 证明不是过渡广告）。
+   - 结束时务必 `deleteBookSources` body `[{"bookSourceUrl":"https://mjtest.local/"}]` 删除临时书源；正式源双端用 LAN `/saveRssSources` 保存并回读（LT 32 字段一致，E 缺 `enableReadRecord` 属已知差异）。

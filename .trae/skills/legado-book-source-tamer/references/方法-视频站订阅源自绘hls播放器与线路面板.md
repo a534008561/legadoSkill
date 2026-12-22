@@ -360,3 +360,5 @@ var plain = dec.toString(CryptoJS.enc.Utf8);
 - 列表卡片解析不要写死 `mj-card|ws-card`——同一引擎有 `mj-* / ws-* / dr-*` 三套模板（`a.dr-card`、`.dr-card-title`、`.dr-thumb`）；用通用类名匹配 `-card`/`card-title`。DR002 模板的频道导航只渲染 15 个（后端 31 个都可访问），`getCats` 必须与内置全量 31 频道合并；★补全频道/分类时保持原版「点频道→该频道分类列表跟着变」交互，不要把 31 频道/471 分类全量平铺进 `sortUrl`（261222 蜜橘视频被用户纠正）。
 - 自绘播放器可同时承接多形态线路：`video.lines` 数组/对象、iframe `switchNode` CDN 节点（缓存 node→host 6h）、18AV `dr18avSources` 多清晰度挂到 `eps[0].qs`（不是 route 顶层）、仅磁力频道展示磁力列表；播放器 DOM 实测可用临时 BookSource + `java.webView(html, link, 'JSON.stringify({...})', false)` 校验按钮数量/文字。
 - 详细站点机制与坑见 [方法-蜜橘视频FNV-PoW闸页与镜像随机落地pin及dr模板多形态播放器.md](方法-蜜橘视频FNV-PoW闸页与镜像随机落地pin及dr模板多形态播放器.md)。
+
+- 直播若出现固定时长（如 12 秒）过渡/广告占位清单（`#EXT-X-PLAYLIST-TYPE:VOD`+`#EXT-X-ENDLIST`+`cpa/v4` 分片）而真清单应为低延迟直播（无 ENDLIST、`#EXT-X-PART`），不要用「能播就算成功」判断：通常需要自定义 Hls.js loader 在请求层补协议参数（如 Doppio/Mouflon v2 的 `psch=v2&pkey=`）、解密 `#EXT-X-MOUFLON:URI:` 并替换 `media.mp4` 占位；播放页若用 `java.webView(html,url,pollJs)` 做真机异步验证，就绪前必须 `return null`（返回空字符串会被 Android 当成非空结果提前结束），详见蜜橘视频方法文档第 10 节。
