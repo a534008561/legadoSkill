@@ -241,3 +241,47 @@ var html=String(new Packages.java.lang.String(all,'UTF-8'));
 - LT 1122 + E 1125 `saveBookSource` 成功，`getBookSource` 逐字段 **ALL MATCH**（27.8KB）。
 - LT MCP：`check_source` 1/1；debug_source 搜索 30 条→详情→目录 40 话→正文 **304 图**；视频播放页→m3u8（明文无 KEY，37 片）；小说→6 章→正文 2.3 万字；写真 33 图；有声首次解密 65s→`file://...ts`，二次 10.6s。
 - E 1126 WS：搜索 30 条→详情→目录→正文 304 图；有声搜索/详情/目录通过，正文解密约 60s 超出 WS 调试日志 30s 窗口，未直接观测到完成（代码路径与 LT 相同，建议 E 真机点开有声书确认播放）。
+
+---
+
+## v3.1 增补（261222 二轮：登录面板频道切换 + 全站搜索漏小说）
+
+### 用户反馈
+1. 登录界面要加回频道切换，且切换频道要**联动发现列表和搜索**；
+2. 搜「棒球妈妈」在「全部」搜索里搜不到，把搜索类型切成「小说」才出来。
+
+### 新坑13（最重要）：jsLib 函数里读 `baseUrl` 拿到的是书源 key，不是规则层当前页地址
+- 现象：`ruleSearch.bookList = @js:YS_searchList(java,source,result,baseUrl)` 里的补小说分支**永不执行**；把守卫去掉才能过。
+- 诊断：在 `eval_js` 顶层 `typeof baseUrl === 'string'` 且值正确（当前页 URL），但在 jsLib 函数体内拿到的却是 `https://yesx.cc`（即 `getKey()`）。
+- **根因**：`BaseSource.evalJS` 把 jsLib 注入到 **sharedScope**（`getShareScope()` / `SharedJsScope`），共享作用域里的 `baseUrl` 在创建时就被写成 `getKey()`；规则层的 `AnalyzeRule.evalJS` 才往 bindings 里塞真实 `baseUrl`。函数闭包绑定在共享作用域 ⇒ 函数体内看不到规则层 bindings，只能看到共享域那份 key。
+- 对照记忆：与「设备令牌顶替型403自愈与jsLib作用域盲区」同源（jsLib 里的函数不要指望规则层变量），本次是 `baseUrl` 这个具体变量，踩了同一个坑。
+- **正解**：所有需要规则层上下文的 jsLib 函数一律**显式传参**：
+  ```js
+  // jsLib
+  function YS_searchList(J,S,r,B){ var b=String(B||''); ... }
+  // 规则
+  search_rule["bookList"] = js("YS_searchList(java,source,result,baseUrl)")
+  ```
+  同批需要这样传的还有：`key`、`page`、`result`、`title`、`book`、`chapter`。
+- 排错顺序（下次直接照这个来）：①先 `eval` 函数体确认 `typeof` 与值 → ②再在规则层 `@js` 里打印同名字段 → 两者不一致即可判定为作用域问题，别再改选择器。
+
+### 新坑14：夜社「全站搜索」本身不含小说频道
+- `/vod/search/page/{p}/wd/{k}.html` 实测只覆盖 视频/动漫/有声/漫画/写真/影视 六个频道；小说频道完全不在结果里。
+  - 「棒球妈妈」「领养妈妈」「妈妈的闺蜜们」：ALL = 0 条，`tid/6` = 1 条；
+  - 「女友」：ALL 出 30 条（play+detail 混合），novel 链接 0 个。
+- 站点搜索页自己的类型入口也只有 tid=2/1/3/4/5/6/37，**没有「全部」按钮**，即站点设计上就不打算把小说混进全站搜索。
+- **对策**：「全部」模式在第 1 页额外补请求一次 `/vod/search/page/1/tid/6/wd/{k}.html`，与全站结果按 `bookUrl` 去重后合并。关键词/页码从传入的 baseUrl 用正则解析（并发搜索不串味），变量兜底。
+- 代价：全部模式首屏多 1 次请求（约 6~9 秒）；只在第 1 页补，翻页不重复补。
+
+### 实现要点（v3.1）
+- 登录面板顶部新增 `当前频道` 按钮（`viewName=YS_curChView()`）+ 8 个频道按钮（`viewName=YS_chBtn(n)` 显示 `✓ 全部` 这类），action 走 `YS_ch(n)` → `source.put('ys_mode', m)` + Toast + `YS_RE()`（`source.refreshExplore()` + `java.reLoginView()`）。
+- `exploreUrl` 频道优先读 `source.get('ys_mode')`，兜底 `infoMap['频道']`；新增「全部」频道（7 个频道各一个入口按钮 `/filter|/nfilter/{id}/page/{{page}}.html`）。
+- 发现页 select 的 action 改成 `java.getSource().put('ys_mode',infoMap['频道']); java.refreshExplore();` —— **action 作用域只有 `java`/`result`/`book`/`chapter`/`isLongClick`，没有 `source`**（第一版主网 v14 已记过这条），这里必须用 `java.getSource()`。
+- `searchUrl` 按 `ys_mode` 选 tid：`/vod/search/page/{p}/tid/{t}/wd/{k}.html`；`全部` 时省略 tid 段走全站。
+
+### 验证（261222）
+- LT 1122 + E 1125 `saveBookSource` 成功，`getBookSource` 逐字段 **ALL MATCH**（33.4KB，23 行面板）。
+- LT MCP `check_source` 1/1。
+- LT `debug_source`「棒球妈妈」：全部模式 → 全站 0 条 → 补小说后 1 条 → 详情 → 6 章 → 正文 2.3 万字，全链路通过。
+- E 版 WS 1126「棒球妈妈」：列表 1 → 详情 → 目录 6 → 正文完成。
+- 频道联动复核（LT `eval_js` 逐频道求值 exploreUrl）：全部 8 项、视频 7 项、动漫 9 项、有声 5 项、漫画 5 项、写真 8 项、小说 8 项、影视 7 项，首项 URL 指向对应 `/filter|/nfilter/{id}/page/{{page}}.html`。
