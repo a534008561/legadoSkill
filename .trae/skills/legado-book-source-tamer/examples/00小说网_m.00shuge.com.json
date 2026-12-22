@@ -1,0 +1,50 @@
+{
+ "bookSourceName": "00小说网",
+ "bookSourceType": 0,
+ "bookSourceUrl": "https://m.00shuge.com/",
+ "bookSourceGroup": "",
+ "bookSourceComment": "261222 修复：旧域名 00xiaoshuo.net 已失效（连接被重置），站点迁移到 m.00shuge.com（页面公告“最新网址：m.00shuge.com”）。搜索改为 POST /s.php（searchkey+type=articlename）；详情/目录/发现按新手机模板重写；正文已是明文 HTML（不再需要旧的 base64 解密），并补上章节内分页 nextContentUrl。",
+ "bookUrlPattern": "^https?://(?:m\\.|www\\.)?00shuge\\.com/book/\\d+/?$",
+ "header": "{\"User-Agent\": \"Mozilla/5.0 (Linux; Android 10; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36\", \"Accept-Language\": \"zh-CN,zh;q=0.9\"}",
+ "enabled": true,
+ "enabledExplore": true,
+ "enabledCookieJar": true,
+ "customOrder": 3,
+ "weight": 0,
+ "searchUrl": "/s.php,{\"method\":\"POST\",\"body\":\"searchkey={{key}}&type=articlename\"}",
+ "ruleSearch": {
+  "checkKeyWord": "我的模拟长生路",
+  "bookList": ".searchresult p.sone",
+  "name": "a.0@text",
+  "author": "span.author@text",
+  "bookUrl": "a.0@href"
+ },
+ "ruleExplore": {
+  "bookList": ".article, .articlegeneral, .full_content",
+  "name": "h6 a@text||p.p2 a@text",
+  "author": "p.author a@text||p.p3 a@text",
+  "bookUrl": "h6 a@href||p.p2 a@href",
+  "coverUrl": ".pic img@src",
+  "intro": "p.simple@text",
+  "kind": "p.p1@text##\\[|\\]"
+ },
+ "ruleBookInfo": {
+  "name": "[property$=book_name]@content",
+  "author": "[property$=author]@content",
+  "coverUrl": "[property$=image]@content",
+  "kind": "{{@@.infotype p.1@text##类型：}}·{{@@[property$=status]@content}}",
+  "intro": ".intro p@text",
+  "lastChapter": "{{@@[property$=chapter_name]@content}}·{{@@[property$=update_time]@content##T## }}"
+ },
+ "ruleToc": {
+  "chapterList": "class.info_menu1.-1@class.list_xm@tag.li@tag.a",
+  "chapterName": "text",
+  "chapterUrl": "href",
+  "nextTocUrl": "select[name=pageselect] option@value||text.下一页@href"
+ },
+ "ruleContent": {
+  "content": "#novelcontent@html\n@js:var s = String(result);\ns = s.replace(/<ul class=\"novelbutton\">[\\s\\S]*?<\\/ul>/g, '');\ns = s.replace(/<div id=\"content_tip\">[\\s\\S]*?<\\/div>/g, '');\ns = s.replace(/(^|>)[^<>]{0,200}?[（(]\\s*第\\s*\\d+\\s*\\/\\s*\\d+\\s*页\\s*[）)]/g, '$1');\ns = s.replace(/[（(]本章未完[^）)]*[）)]/g, '');\ns = s.replace(/最新网址[：:][^<]*/g, '');\ns;",
+  "nextContentUrl": "text.下一页@href"
+ },
+ "exploreUrl": "@js:(function(){\n  var rows = [];\n  var CHS = ['分类','排行','完本'];\n  var ch = '分类';\n  try { var v = infoMap['频道']; if (v && CHS.indexOf(String(v)) >= 0) ch = String(v); } catch(e) {}\n  rows.push({title:'频道', type:'select', chars:CHS, default:ch, action:'java.refreshExplore()', style:{layout_wrapBefore:true}});\n  var BASE = 'https://m.00shuge.com';\n  if (ch === '分类') {\n    var CATS = [['玄幻奇幻',1],['武侠仙侠',2],['都市言情',3],['历史军事',4],['游戏竞技',5],['科幻灵异',6],['其他类型',7]];\n    for (var i = 0; i < CATS.length; i++) rows.push({title:CATS[i][0], url:BASE + '/sort/' + CATS[i][1] + '_{{page}}/', style:{layout_flexGrow:1, layout_flexBasisPercent:0.5}});\n  } else if (ch === '排行') {\n    var RKS = [['日排行榜','dayvisit'],['周排行榜','weekvisit'],['月排行榜','monthvisit'],['总排行榜','allvisit'],['总收藏榜','goodnum'],['字数排行','size'],['日推荐榜','dayvote'],['周推荐榜','weekvote'],['月推荐榜','monthvote'],['总推荐榜','allvote'],['最新入库','postdate'],['最近更新','lastupdate']];\n    for (var j = 0; j < RKS.length; j++) rows.push({title:RKS[j][0], url:BASE + '/top/' + RKS[j][1] + '_{{page}}/', style:{layout_flexGrow:1, layout_flexBasisPercent:0.25}});\n  } else {\n    rows.push({title:'全本小说', url:BASE + '/full/{{page}}/', style:{layout_flexGrow:1, layout_flexBasisPercent:0.5}});\n  }\n  return JSON.stringify(rows);\n})()"
+}
