@@ -184,3 +184,60 @@
 3. 把本地文件交给 E 版播放器 = JSON 数组 `["file:///..."]`（触发 DefaultDataSource），LT 裸 file:// 可播但统一用数组更稳。
 4. file:// 缓存目录动态探测：`java.io.tmpdir` 倒数第2段取包名，零硬编码。
 5. E 版规则环境 `java.getJsLib` 不存在（jsLib 函数已全局注入直接调用）；`java.ajaxAll` 元素有 `.body()`，单个 `java.ajax` 没有。
+
+---
+
+## v3 增补（261222：发布页改 pako 口令页 + 全站包装改 atob+gzip，修「播放不了」）
+
+### 现象与根因（三条叠加）
+用户反馈阅读里已有此源但**播放不了**。旧源 v2 只认 `<script>var a="BASE64"</script>`，本轮抓包发现站点两处改版：
+1. **全站响应包装**换成 `atob("H4sIA...") + pako.inflate`（base64 包的是 **gzip 字节**，头 `1f 8b`，不是 HTML）。旧解码解不出 → jsoup 拿到一段 script → 列表/播放地址全空。
+2. **发布页** `https://yesx.cc/` 原始 HTML 只有 4.6KB，整页同样被 pako 压缩；解压后才是「夜社计算器」口令页（`SECRET='93743'`、`const domains`、`const ports`）。旧解析直接搜明文 `domains` 必然失败。
+3. **线路域名全换**：8 个域名改为 `*.zengsuji365.com` / `*.bazhakecoffee.com`（每域 6 端口 7982-7987 全可用），旧 `*.taobaoyoumaia.com` 已废弃（访问仍 302 跳新镜像）。
+
+### 新坑7：Rhino 里解 gzip 不能用 Array.newInstance
+- `Packages.java.lang.reflect.Array.newInstance(Byte.TYPE, 8192)` 在 Rhino 报 `TypeError: newInstance 不是函数，它是 object`（Packages 代理不暴露反射静态方法）。
+- **正解（双端实测）**：base64 → byte[] → GZIPInputStream → **okio 读全量**：
+```js
+var bytes=java.base64DecodeToByteArray(b64);
+var gz=new Packages.java.util.zip.GZIPInputStream(new Packages.java.io.ByteArrayInputStream(bytes));
+var buf=Packages.okio.Okio.buffer(Packages.okio.Okio.source(gz));
+var all=buf.readByteArray(); buf.close();
+var html=String(new Packages.java.lang.String(all,'UTF-8'));
+```
+- 兜底是 BufferedReader.readLine 逐行拼；先判 `bytes[0]===0x1f&&bytes[1]===0x8b` 再 gunzip，否则按 UTF-8 文本返回（兼容旧站/明文页混合形态）。
+
+### 新坑8：发布页解析不要走口令点击，直接解压取常量
+- `YS_dec(raw)` 解出计算器页 → 取 `domains`、`ports` 两个双引号串 split 即可；口令 93743 只是浏览器跳转用的。
+- 登录面板「一键获取网址路线」实测 1.4s 返回 8 条线路。
+
+### 新坑9：`java.ajax(发布页)` 偶发 60s 卡死，`java.connect` 390ms
+- 默认 callTimeout 60s；yesx.cc 走 `java.ajax` 实测 34.6s~60s（超时返回空），而 `java.connect(url).body()` 实测 **390ms**。
+- 取线路改为 connect 优先、ajax 兜底；否则点按钮像卡死。
+
+### 新坑10（本轮最重要的结构变化）：漫画/写真 `link_next` = 下一章/下一集，不是下一页
+- 新站漫画章节页一次给全本章图片（实测 169~304 张），写真一页给全 33P；`player_aaaa.link_next` 指向**下一个章节/下一集**。
+- 所以 **ruleContent 不能加 nextContentUrl**：漫画会把后续章节图片串进本章，写真会跨集循环。v2 的 nextContentUrl 做法在本轮结构下必须撤销。
+- 判断依据：`div.chpterlist a.link` 的 chapter 数 = `/play/ID/1/N.html` 的 N 上限（如 12 话→12 个链接），图片 id 从 `1P` 连续编到 `NP`。
+
+### 新坑11：频道/搜索路径全部换成 filter 分页
+- 频道列表：`/filter/{id}/page/{p}.html`，小说 `/nfilter/{id}/page/{p}.html`；`/type/{id}.html` 仍可访问但一页混 330 条（最近更新+排行榜+推荐混排），**不适合做发现**。
+- 搜索：`/vod/search/page/{p}/wd/{key}.html`（全站混合：小说/漫画/视频都出），`/vod/search/page/{p}/tid/{t}/wd/{k}.html` 可按频道过滤。
+- filter id 对照：视频2/动漫1/有声3/漫画4/写真5/影视37/小说6；子类 AI短剧13、国产11、日AV12、欧美14、韩BJ35；有声小说15、淫词16、骚麦17；韩漫18、日漫19、3D漫画31；秀人20、COS22、机构21、私拍23、AI绘图34、套图24；电影38、网剧39、综艺40、短剧42、解说43；小说 nfilter 25-30。`/filter/36`（擦边短剧）站点自身返回 0 条，别放入口。
+
+### 新坑12：图片 CDN 与 media 都认 UA
+- `vods3/asms3/coms3/novs3.wztswx5izri7ulks1e.com` 图片：无 UA 403；okhttp 默认 UA 可过，但统一显式桌面 UA 最稳（Python urllib 默认 UA 403，排查时最容易误判「图片挂了」）。
+- m3u8/ts 无 UA 同样 403/超时。
+
+### v3 最终实现要点
+- `YS_dec`：先找 `atob("` 再找旧 `var a="`；base64 解码 → 判 `1f 8b` → okio gunzip；返回 HTML 文本。
+- `YS_listJson`：`a.module-poster-item`，name=title 属性，cover=img@src（真链，不是 load.gif），kind=div.type，wordCount=div.time。
+- 书籍类型在 chapterList 按 `player_aaaa.from` 动态写 `book.type`：yeshevideo=4、yeshemusic=32、yesheimage=64、小说 `/novel/` 或 `/nchpter/`=8（**书架上的旧书不会跟随书源更新，需删除重加**）。
+- 有声：共享 OkHttpClient（跨 36 分片复用 TLS），AES/CBC/PKCS5Padding，拼单文件 TS，`downloadFile(hex,'ysa_<md5>.ts,{"type":"ts"}')`，返回 JSON 数组 `["file://...ts"]`。**每片新建 OkHttpClient = 6s×36≈216s 直接超时**（本轮 MCP 400s 超时的根因），共享连接池后 LT 首次 65s、缓存命中 10.6s。
+- 发现：频道 select（视频/动漫/有声/漫画/写真/小说/影视，action 单字符串 `java.refreshExplore()`）+ 分类按钮；searchUrl/exploreUrl 首行用 `source.get('ys_line')` 自包含兜底默认线路（check_source 不加载 jsLib）。
+- 登录面板：发布页输入框/应用发布页/一键获取网址路线/测试延时/线路详情/恢复默认线路 + 8 个线路按钮；`viewName=YS_btn(n)` 返回 `▶ 3034ms · 1号`（ms 在最前，长文本也不会被截断），切换后 `refreshExplore()+reLoginView()`。
+
+### 双端验证（261222）
+- LT 1122 + E 1125 `saveBookSource` 成功，`getBookSource` 逐字段 **ALL MATCH**（27.8KB）。
+- LT MCP：`check_source` 1/1；debug_source 搜索 30 条→详情→目录 40 话→正文 **304 图**；视频播放页→m3u8（明文无 KEY，37 片）；小说→6 章→正文 2.3 万字；写真 33 图；有声首次解密 65s→`file://...ts`，二次 10.6s。
+- E 1126 WS：搜索 30 条→详情→目录→正文 304 图；有声搜索/详情/目录通过，正文解密约 60s 超出 WS 调试日志 30s 窗口，未直接观测到完成（代码路径与 LT 相同，建议 E 真机点开有声书确认播放）。
