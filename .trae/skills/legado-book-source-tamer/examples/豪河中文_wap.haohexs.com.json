@@ -1,0 +1,67 @@
+{
+  "bookSourceComment": "261223 制作（wap.haohexs.com 豪河中文移动站），已按 LegadoTeam 版与 Legado-E 版双端验证。\n\n【搜索】站点服务端已全局关闭搜索：/search10.html 对 GET/POST、各种 UA/Cookie/Referer 一律返回“数据库连接失败 + 对不起,本站禁止搜索”（App 内 OkHttp 真机复核结果一致，非 IP/风控）。\n本源改用站点真实可用的作者页 /author/{关键词}/ 检索：搜作者名可列出其全部作品；搜书名通常为空，属站点限制、不是书源缺陷。校验关键词为作者名“辰东”。\n\n【正文】站点对部分章节下发“本章内容有缺失 / 触发了防采集系统”的截断页（服务端按章节固定行为，重复请求结果完全一致，与 IP/UA/Cookie/Referer 无关）；另一部分章节为完整多页正文。\n书源已把该提示替换为【本章内容已被站点防采集系统截断，后续缺失】便于识别。\n\n【分页】目录每页 50 章：/list/{书号}.html → /list/{书号}/{n}.html，末页“没有了”自动停止；正文章内分页为 {章号}_2.html ~ _N.html，nextContentUrl 仅跟随 _N.html，不会误跳下一章。\n\n【登录】阅读/详情/目录/正文均无需登录，仅“加入书架/收藏”需要登录，故本源不写登录 UI 与检查登录状态按钮。全站未发现网址发布页（首页与页脚均无发布页/备用地址/防失联入口）。\n\n【封面】列表页与详情页均无真实封面（只有 nocover.jpg 占位），故不取封面，属站点现状。\n\n【域名】PC 站 www.haohexs.com 对目录/正文/搜索一律 403（“PC端访问受限，请使用移动设备访问”），故 bookSourceUrl 固定为 wap 站。\n\n【发现页】本源用“频道 + 页码”两个 select；首页各推荐区共用同一张首页（服务端忽略查询参数），用 ?hh=hot/week/good/new/update 作内部分区标记，由 bookList 按 h4 标题切片。\n站点无男女频划分，8 个分类平铺（女生小说为第 8 类），无二级分类；完结分类站内约 10 页，已做越界守卫。\n\n【节流】实测短时间密集请求（约 1 次/秒）会短暂 403，冷却后恢复；故 concurrentRate=1/1200，请勿高频连点。",
+  "bookSourceGroup": "小说",
+  "bookSourceName": "豪河中文",
+  "bookSourceType": 0,
+  "bookSourceUrl": "https://wap.haohexs.com",
+  "bookUrlPattern": "^https?://wap\\.haohexs\\.com/[0-9]+_[0-9]+/?$",
+  "concurrentRate": "1/1200",
+  "customOrder": 0,
+  "enabled": true,
+  "enabledCookieJar": false,
+  "enabledExplore": true,
+  "exploreUrl": "@js:(function(){var im=(typeof infoMap!=='undefined'&&infoMap)?infoMap:{};var ch=String(im['频道']||'总览');var pg=String(im['页码']||'第1页');var pn=0,i=0;while(i<pg.length){var c=pg.charAt(i);if(c>='0'&&c<='9')pn=pn*10+(pg.charCodeAt(i)-48);i++;}if(pn<1)pn=1;var CATS=[['玄幻奇幻',1],['武侠修真',2],['都市青春',3],['历史军事',4],['科幻灵异',5],['游戏竞技',6],['其他类型',7],['女生小说',8]];var chars=['总览'];for(i=0;i<CATS.length;i++)chars.push(CATS[i][0]);var ACT='(function(){java.refreshExplore();})()';var FULL={layout_wrapBefore:true,layout_flexBasisPercent:1.0};var out=[];out.push({title:'频道',type:'select',chars:chars,default:ch,action:ACT,style:FULL});function grp(t){out.push({title:t,type:'button',url:'',style:FULL});}function it(t,u){out.push({title:t,url:u,style:{}});}if(ch==='总览'){grp('榜单');it('排行榜总览','https://wap.haohexs.com/top.html');it('周点击榜','https://wap.haohexs.com/rank/weekvisit/');it('月点击榜','https://wap.haohexs.com/rank/monthvisit/');it('总点击榜','https://wap.haohexs.com/rank/allvisit/');it('收藏榜','https://wap.haohexs.com/rank/goodnum/');grp('首页推荐');it('热门推荐','https://wap.haohexs.com/?hh=hot');it('本周人气','https://wap.haohexs.com/?hh=week');it('书友收藏','https://wap.haohexs.com/?hh=good');it('最新小说','https://wap.haohexs.com/?hh=new');it('最近更新','https://wap.haohexs.com/?hh=update');grp('书库');it('全部连载','https://wap.haohexs.com/fenlei/');it('全部完结','https://wap.haohexs.com/quanben/fenlei/');}else{var cid=1;for(i=0;i<CATS.length;i++){if(CATS[i][0]===ch)cid=CATS[i][1];}var pages=[];for(i=1;i<=20;i++)pages.push('第'+i+'页');out.push({title:'页码',type:'select',chars:pages,default:'第'+pn+'页',action:ACT,style:FULL});grp(ch+'（第'+pn+'页）');it('连载 第'+pn+'页','https://wap.haohexs.com/fenlei/'+cid+'/'+pn+'.html');it('完结 第'+pn+'页','https://wap.haohexs.com/quanben/fenlei/'+cid+'/'+pn+'.html');}return JSON.stringify(out);})()",
+  "header": "{\"User-Agent\": \"Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\"}",
+  "lastUpdateTime": 0,
+  "respondTime": 0,
+  "ruleBookInfo": {
+    "author": "meta[property$=author]@content",
+    "coverUrl": "",
+    "intro": "class.bookintro@tag.p.0@text||meta[property$=description]@content",
+    "kind": "meta[property$=category]@content",
+    "lastChapter": "meta[property$=latest_chapter_name]@content",
+    "name": "meta[property$=book_name]@content",
+    "tocUrl": "class.book-info-btn@tag.li.1@tag.a@href",
+    "updateTime": "meta[property$=update_time]@content",
+    "wordCount": "class.book-meta.3@text##^[^0-9]+"
+  },
+  "ruleContent": {
+    "content": "id.booktxt@html\n@js:(function(){var s=String(result||'');var a=s.indexOf('读者您好');if(a>=0){var b=s.indexOf('看完整内容。',a);if(b>0){s=s.slice(0,a)+'【本章内容已被站点防采集系统截断，后续缺失】'+s.slice(b+6);}}s=s.split('&nbsp;').join(' ');return s;})()",
+    "nextContentUrl": "id.next_url@href\n@js:(function(){var h='';try{if(result&&typeof result==='object'){try{h=String(result.get(0));}catch(e1){try{h=String(result[0]);}catch(e2){h='';}}}else{h=String(result||'');}}catch(e){h='';}var a=0,b=h.length;while(a<b&&h.charCodeAt(a)<=32)a++;while(b>a&&h.charCodeAt(b-1)<=32)b--;h=h.slice(a,b);function fileOf(u){var i=u.lastIndexOf('/');return i<0?u:u.slice(i+1);}function isPage(u){var f=fileOf(u);var q=f.indexOf('?');if(q>=0)f=f.slice(0,q);var d=f.indexOf('.html');if(d<0)return false;if(d+5!==f.length)return false;var us=f.lastIndexOf('_');if(us<=0)return false;var nm=f.slice(us+1,d);if(!nm.length)return false;for(var i=0;i<nm.length;i++){var c=nm.charCodeAt(i);if(c<48||c>57)return false;}return true;}if(!h)return '';if(h.indexOf('javascript')>=0)return '';if(!isPage(h))return '';return h;})()",
+    "replaceRegex": "",
+    "title": ""
+  },
+  "ruleExplore": {
+    "author": "$.author",
+    "bookList": "@js:(function(){var Q=String.fromCharCode(34),AP=String.fromCharCode(39);function trim(s){s=String(s==null?'':s);var a=0,b=s.length;while(a<b&&s.charCodeAt(a)<=32)a++;while(b>a&&s.charCodeAt(b-1)<=32)b--;return s.slice(a,b);}function tx(s){var t=String(s||''),o='',i=0;while(i<t.length){var lt=t.indexOf('<',i);if(lt<0){o+=t.slice(i);break;}o+=t.slice(i,lt);var gt=t.indexOf('>',lt);if(gt<0)break;i=gt+1;}o=o.split('&nbsp;').join(' ');o=o.split('&amp;').join('&');o=o.split('&quot;').join(Q);return trim(o);}function at(tag,name){var i=tag.indexOf(' '+name+'='+Q),q=Q;if(i<0){i=tag.indexOf(' '+name+'='+AP);q=AP;}if(i<0)return '';i+=(' '+name+'=').length+1;var j=tag.indexOf(q,i);return j<0?'':tag.slice(i,j);}function abs(u){u=String(u||'');if(!u)return '';if(u.indexOf('http')===0)return u;if(u.charAt(0)=='/')return 'https://wap.haohexs.com'+u;return 'https://wap.haohexs.com/'+u;}function push(out,o){if(o&&o.name&&o.bookUrl)out.push(JSON.stringify(o));}function pdl(block,out){var dt=block.indexOf('<dt');var head=dt>0?block.slice(dt):block;var ai=head.indexOf('<a ');if(ai<0)return;var aend=head.indexOf('>',ai);var tag=head.slice(ai,aend+1);var url=at(tag,'href');var nm=at(tag,'title');if(!nm){var ce=head.indexOf('</a>',aend);nm=tx(head.slice(aend+1,ce));}var d1=block.indexOf('<dd'),intro='';if(d1>=0){var d1e=block.indexOf('</dd>',d1);intro=tx(block.slice(d1,d1e<0?block.length:d1e));}var last=block.lastIndexOf('<dd');var author='',kind='',wc='';if(last>=0){var lend=block.indexOf('</dd>',last);var lb=block.slice(last,lend<0?block.length:lend);var lai=lb.indexOf('<a ');if(lai>=0){var lae=lb.indexOf('</a>',lai);author=tx(lb.slice(lb.indexOf('>',lai)+1,lae));}var sp=[],si=0;while(true){var s1=lb.indexOf('<span',si);if(s1<0)break;var s1e=lb.indexOf('</span>',s1);if(s1e<0)break;sp.push(tx(lb.slice(s1,s1e)));si=s1e+7;}if(sp.length>=1)kind=sp[0];if(sp.length>=2)wc=sp[1];}push(out,{name:nm,author:author,intro:intro,kind:kind,wordCount:wc,bookUrl:abs(url)});}function pdls(seg,out){var dls=String(seg).split('<dl');for(var a=1;a<dls.length;a++){var e=dls[a].indexOf('</dl>');if(e<0)continue;pdl(dls[a].slice(0,e),out);}}function plis(seg,out){var lis=String(seg).split('<li');for(var c=1;c<lis.length;c++){var le=lis[c].indexOf('</li>');if(le<0)continue;var blk=lis[c].slice(0,le);if(blk.indexOf('<a ')<0)continue;var href='',nm='',au='',an=0,pos=0;while(true){var i2=blk.indexOf('<a ',pos);if(i2<0)break;var e2=blk.indexOf('</a>',i2);if(e2<0)break;var gt2=blk.indexOf('>',i2);var tg2=blk.slice(i2,gt2+1);var t2=tx(blk.slice(gt2+1,e2));if(an===0){href=at(tg2,'href');nm=t2;}else if(an===1){au=t2;}an++;pos=e2+4;}push(out,{name:nm,author:au,intro:'',kind:'',wordCount:'',bookUrl:abs(href)});}}function qp(u,k){var i=u.indexOf('?'+k+'=');if(i<0)i=u.indexOf('&'+k+'=');if(i<0)return '';i+=k.length+2;var e=u.indexOf('&',i);return u.slice(i,e<0?u.length:e);}var s=String(result||'');var b=String(baseUrl||'');var out=[];var KEY=qp(b,'hh');if(KEY){var PG=parseInt(qp(b,'p'),10);if(PG>1)return [];}var qb=b.split('/quanben/fenlei/');if(qb.length>1){var sa=qb[1].split('/');if(sa.length>1){var qn=parseInt(sa[1],10);if(qn>10)return [];}}var TT={hot:'热门小说推荐',week:'本周人气榜',good:'书友收藏榜',new:'最新小说',update:'最近更新'};if(KEY&&TT[KEY]){var ps=s.split('<h4>');for(var i=1;i<ps.length;i++){if(ps[i].indexOf(TT[KEY])>=0){var seg=ps[i];pdls(seg,out);plis(seg,out);break;}}}else{pdls(s,out);}return out;})()",
+    "bookUrl": "$.bookUrl",
+    "coverUrl": "",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "lastChapter": "",
+    "name": "$.name",
+    "updateTime": "",
+    "wordCount": "$.wordCount"
+  },
+  "ruleSearch": {
+    "author": "$.author",
+    "bookList": "@js:(function(){var Q=String.fromCharCode(34),AP=String.fromCharCode(39);function trim(s){s=String(s==null?'':s);var a=0,b=s.length;while(a<b&&s.charCodeAt(a)<=32)a++;while(b>a&&s.charCodeAt(b-1)<=32)b--;return s.slice(a,b);}function tx(s){var t=String(s||''),o='',i=0;while(i<t.length){var lt=t.indexOf('<',i);if(lt<0){o+=t.slice(i);break;}o+=t.slice(i,lt);var gt=t.indexOf('>',lt);if(gt<0)break;i=gt+1;}o=o.split('&nbsp;').join(' ');o=o.split('&amp;').join('&');o=o.split('&quot;').join(Q);return trim(o);}function at(tag,name){var i=tag.indexOf(' '+name+'='+Q),q=Q;if(i<0){i=tag.indexOf(' '+name+'='+AP);q=AP;}if(i<0)return '';i+=(' '+name+'=').length+1;var j=tag.indexOf(q,i);return j<0?'':tag.slice(i,j);}function abs(u){u=String(u||'');if(!u)return '';if(u.indexOf('http')===0)return u;if(u.charAt(0)=='/')return 'https://wap.haohexs.com'+u;return 'https://wap.haohexs.com/'+u;}function push(out,o){if(o&&o.name&&o.bookUrl)out.push(JSON.stringify(o));}function pdl(block,out){var dt=block.indexOf('<dt');var head=dt>0?block.slice(dt):block;var ai=head.indexOf('<a ');if(ai<0)return;var aend=head.indexOf('>',ai);var tag=head.slice(ai,aend+1);var url=at(tag,'href');var nm=at(tag,'title');if(!nm){var ce=head.indexOf('</a>',aend);nm=tx(head.slice(aend+1,ce));}var d1=block.indexOf('<dd'),intro='';if(d1>=0){var d1e=block.indexOf('</dd>',d1);intro=tx(block.slice(d1,d1e<0?block.length:d1e));}var last=block.lastIndexOf('<dd');var author='',kind='',wc='';if(last>=0){var lend=block.indexOf('</dd>',last);var lb=block.slice(last,lend<0?block.length:lend);var lai=lb.indexOf('<a ');if(lai>=0){var lae=lb.indexOf('</a>',lai);author=tx(lb.slice(lb.indexOf('>',lai)+1,lae));}var sp=[],si=0;while(true){var s1=lb.indexOf('<span',si);if(s1<0)break;var s1e=lb.indexOf('</span>',s1);if(s1e<0)break;sp.push(tx(lb.slice(s1,s1e)));si=s1e+7;}if(sp.length>=1)kind=sp[0];if(sp.length>=2)wc=sp[1];}push(out,{name:nm,author:author,intro:intro,kind:kind,wordCount:wc,bookUrl:abs(url)});}function pdls(seg,out){var dls=String(seg).split('<dl');for(var a=1;a<dls.length;a++){var e=dls[a].indexOf('</dl>');if(e<0)continue;pdl(dls[a].slice(0,e),out);}}function plis(seg,out){var lis=String(seg).split('<li');for(var c=1;c<lis.length;c++){var le=lis[c].indexOf('</li>');if(le<0)continue;var blk=lis[c].slice(0,le);if(blk.indexOf('<a ')<0)continue;var href='',nm='',au='',an=0,pos=0;while(true){var i2=blk.indexOf('<a ',pos);if(i2<0)break;var e2=blk.indexOf('</a>',i2);if(e2<0)break;var gt2=blk.indexOf('>',i2);var tg2=blk.slice(i2,gt2+1);var t2=tx(blk.slice(gt2+1,e2));if(an===0){href=at(tg2,'href');nm=t2;}else if(an===1){au=t2;}an++;pos=e2+4;}push(out,{name:nm,author:au,intro:'',kind:'',wordCount:'',bookUrl:abs(href)});}}function qp(u,k){var i=u.indexOf('?'+k+'=');if(i<0)i=u.indexOf('&'+k+'=');if(i<0)return '';i+=k.length+2;var e=u.indexOf('&',i);return u.slice(i,e<0?u.length:e);}var s=String(result||'');var out=[];pdls(s,out);return out;})()",
+    "bookUrl": "$.bookUrl",
+    "checkKeyWord": "辰东",
+    "coverUrl": "",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "lastChapter": "",
+    "name": "$.name",
+    "updateTime": "",
+    "wordCount": "$.wordCount"
+  },
+  "ruleToc": {
+    "chapterList": "class.bookchapter@class.mt0@tag.li",
+    "chapterName": "tag.a@text",
+    "chapterUrl": "tag.a@href",
+    "nextTocUrl": "class.listpage@class.right@tag.a@href\n@js:(function(){var h='';try{if(result&&typeof result==='object'){try{h=String(result.get(0));}catch(e1){try{h=String(result[0]);}catch(e2){h='';}}}else{h=String(result||'');}}catch(e){h='';}var a=0,b=h.length;while(a<b&&h.charCodeAt(a)<=32)a++;while(b>a&&h.charCodeAt(b-1)<=32)b--;h=h.slice(a,b);if(!h)return '';if(h.indexOf('javascript')>=0)return '';if(h.indexOf('/list/')<0)return '';return h;})()"
+  },
+  "searchUrl": "@js:(function(){var k=String(key==null?'':key);return 'https://wap.haohexs.com/author/'+encodeURIComponent(k)+'/';})()",
+  "weight": 0
+}

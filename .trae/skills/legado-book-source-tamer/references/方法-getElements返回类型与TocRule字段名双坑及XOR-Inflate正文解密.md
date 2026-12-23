@@ -173,3 +173,38 @@ LT 版 `getString` 对字符串元素走 `Mode.Js` 分支正常，但 **E 版 `g
 **经验升级**：凡是 `getElements` 产出的列表，其**子字段规则一律用 JSONPath（`$.key`）**，列表本身返回
 `new Packages.java.util.ArrayList()` + 每项 `JSON.stringify({...})`——这个定式一次覆盖搜索/详情/发现/目录所有列表链路，
 不要再为"LT 能用"而保留字符串数组 + `@js` split 的写法。
+
+
+## 坑九：`bookList` 返回 JSON **字符串** 时，LT 与 E 都会静默变 0 条（261223 复现）
+
+坑二/坑八讲的是「元素类型」与「E 版 getString 走不走 @js」；这里补一个更靠前的、也更容易漏的层：
+**`bookList` 本身**的返回值类型。
+
+源码（`AnalyzeRule.getElements` 尾部）：
+```kotlin
+when (val value = result) {
+    is List<*> -> ...
+    is Array<*> -> ...
+    is NativeArray -> ...
+}
+return ArrayList()      // ← 其它类型（含 String）一律丢弃
+```
+⇒ `@js` 里写 `return JSON.stringify(out)`（返回 String）会**直接走到 `return ArrayList()`**，
+表现为「搜索页/发现页获取成功，`列表大小:0`」，但同一条 JS 在 `eval_js` 里手跑却能返回满屏 JSON。
+
+**症状指纹**：debug 日志「≡获取成功:URL」紧接着「列表大小:0」，且 `eval_js` 手动 eval 同一段规则有数据。
+此时不要怀疑 CSS/JSONPath/字段名，先看 `bookList` 结尾是不是 `JSON.stringify`。
+
+**修法**（本源实测）：让 `push` 直接塞已序列化的字符串元素，返回 JS 数组：
+```javascript
+function push(out,o){ if(o&&o.name&&o.bookUrl) out.push(JSON.stringify(o)); }
+// ...
+return out;                       // ← 不要 JSON.stringify(out)
+```
+子字段规则仍用 `$.name` / `$.bookUrl`（每个元素是 JSON 字符串，Legado 会按 JSONPath 解析）。
+这样 LT 与 E 都正常：实测同一份源 LT 搜索 11 条、E 版 WS 1126 也是 11 条。
+
+> 注意：`return []` 的「空守卫」也要写成数组字面量；写成 `return '[]'` 同样是 String，会被丢成空——结果看起来一样，
+> 但如果你在守卫后面还有逻辑（例如第 2 页回退到别的分支），String 版会让整条链路直接失效。
+
+**排查顺序建议**：`bookList` 返回类型 → 元素类型（坑二）→ 子字段是否 JSONPath（坑八）。三层都过再查站点。
