@@ -293,3 +293,10 @@ https?://(?:goway|dl|...)\.reader\.yueyouxs\.com/goway/goread/app/book/detail\?b
   （body 带 `data={"8001":"..."}&priorityBookIds=...` 个性化参数），无更多榜单 id。
 - ★ 通用铁律：**发现页分类/榜单标题一律取站点自身字段**（`displayName`/`name`/`jumpUrl`），
   禁止按返回的首本书名臆造；用户说「参考抓包数据」时先回到原始响应取权威字段。
+
+## 13. 同方法另一型：native 查表 MD5 签名 + 时间窗正文 token + 伪 URL 通道（小说迷 261224）
+
+青橙小说是 HMAC/DES 型；小说迷 `com.wbydq.txtreader` 是「MD5 大写 → 按 `.so` 内 mask 位查 26 字符表替换」型，
+且正文 token 为 10 秒窗口 `md5(hash+(int(ts/10000)+5)+"v4")`。完整配方、4 条伪 URL 通道和
+`ruleToc` 无 `tocUrl` / `check_source` 无 `page` / LAN 回读 3 个默认字段等坑见：
+→ [方法-APK原生查表签名与伪URL通道书源-小说迷.md](方法-APK原生查表签名与伪URL通道书源-小说迷.md)
