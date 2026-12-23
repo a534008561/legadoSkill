@@ -146,3 +146,44 @@ chapUrl = https://api.25jan241318.online/uaa/chap/{ch}/{bid}/{cid}@js:UAA_chapRe
 8. 有声大量会员/付费：空 url 时 toast + 返回空；目录标 `[会员]/[VIP]/[U币]`。
 9. 调试版 token 兜底（`UAA_DBG_TK`）交付前必须清空；正式版回读确认无账号/token。
 10. `AnalyzeUrl` 先 `@js` 后 `{{page}}`，发现 URL 的 `@js` 尾缀与 `{{page}}` 可共存。
+
+## 七、发现页排行榜（261223 增补）
+
+按用户要求给发现列表加各频道排行榜。通过 ProxyPin 实时抓包（用户在 APP 里逐个打开排行榜页）+ MT 搜 libapp.so Dart 字符串确认了真实接口：
+
+### 1. 接口形态（抓包实锤）
+
+- `GET /{ch}/app/{ch}/rank?type=N&count=100` —— `model` **直接是数组**（不是 `model.data` 分页信封），无 page 参数；count 可到 100。
+- `GET /{ch}/app/{ch}/collect/rank?count=100` —— 收藏榜，同样是数组信封。
+- 每频道榜单数不同：novel 5 榜（type=1 点击量 / 2 周榜 / 3 月榜 / 4 年榜 + collect 收藏榜）；video / comic / audio 各 4 榜（type=1/2/3 + collect）。
+- **漫剧没有 rank 接口**：APP 漫剧排行榜页实际请求 `video/search?orderType=N&page=1&size=100&backendOnly=1`，热播榜=3、口碑榜=5、新剧榜=2（与 `/console/app/sort/options` 的 `manju.rank` 场景一致）；此形态可 `{{page}}` 翻页。
+- type=5 各频道返回空数组（没用）；video type=2 与 type=3 内容不同（周榜 45 条 vs 月榜 75 条，均非简单截断），novel type=2 与 type=3 同理，是真实的不同榜。
+- APK Dart 字符串池可直接看到页面名：`小说排行榜/视频排行榜/漫画排行榜/有声排行榜/漫剧排行榜`、`周榜/月榜/年榜/收藏榜/热播榜/口碑榜/新剧榜`，rank 路径常量 `/novel/app/novel/rank` 等也在池里（`mt_apk_native_search_dart` 搜 `/rank` 一次全出）。
+
+### 2. 书源实现
+
+- `UAA_RANKS` 表配置各频道榜单；`UAA_rankUrl(S,ck,r)` 生成榜单 URL：rank/collect 形态带 `@js:UAA_withOpts(...)` 尾缀（无 `{{page}}`），漫剧形态是 `searchType=1&orderType=N&page={{page}}&size=50&backendOnly=1`。
+- `exploreUrl` 在分类按钮后追加 `type:'button'` 的「排行榜」分组标题（`url:''`，`layout_flexBasisPercent:1` 独占一行）+ 各榜单按钮（三列）。榜单是固定入口，不带排序/标签筛选参数。
+- `UAA_list` 兼容两种信封：`model` 是数组直接用（rank），否则取 `model.data`（search）。
+
+### 3. ★★新坑：rank 响应的数字 id 会丢精度（本次真机实锤）
+
+`rank` / `collect/rank` 响应里的 `id` 是 **JSON 数字**（19 位雪花 ID，如 `1216148458814181376`），超过 JS 安全整数 `9007199254740991`（16 位），`JSON.parse` 会舍入：`...181376` → `...181400`、`...0071936` → `...0072000`。用错误 id 请求 intro 必返回「未检索到数据」→ 目录/正文全空。**搜索接口的 id 本是字符串所以一直没暴露**，首次引入 rank 数据才踩中。
+
+正解：解析前正则把超长无引号整数预转字符串（`UAA_bigIdFix`）：
+
+```js
+function UAA_bigIdFix(t){
+  return UAA_v(t).replace(/("(?:id|novelId|videoId|comicId|audioId|menuId|chapterId|bookId)":)\s*(\d{15,})/g,'$1"$2"');
+}
+```
+
+所有 JSON.parse 入口（列表/详情/目录/正文）统一走 `UAA_parse = JSON.parse(UAA_bigIdFix(t))`。验证点：debug 榜单条目「获取详情页链接」末段 id 与列表响应原 id 逐位一致（本次修后 video rank 75 条、audio rank 50 条全链路 → m3u8/mp3 直链通过）。
+
+诊断指纹：列表 50~100 条全出但点开全部「未检索到数据」+ 详情页链接尾部 3~4 位数字与响应不符（手机真机不好对，最稳是 node 里 `JSON.parse` 后比对 id）。
+
+### 4. 验证记录
+
+- node 单测：5 频道榜单 URL 与数量、数组信封解析、搜索信封回归、数字 id 修复全 PASS。
+- LT `debug_source`：novel rank type=1（100 条→详情→8 章目录→正文）、novel collect rank（100 条→151 章目录→正文）、comic collect rank（100 条→156 话→48 图正文）、video rank type=3（75 条→单文件正片 m3u8）、audio rank type=1（50 条→mp3 直链）、manju 热播榜（50 条→15 集目录→m3u8）。
+- 双端 LAN 回读 `diffs=[]`；check_source 1/1。
