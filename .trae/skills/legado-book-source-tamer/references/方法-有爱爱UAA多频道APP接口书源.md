@@ -29,7 +29,7 @@ aliases: [UAA, 有爱爱, 有爱爱书源, com.uaa]
 | 漫剧 manju | `/video/app/video/search?...&backendOnly=1` | 50 | 漫剧不是独立路径；搜索加 `backendOnly=1`，其余全部复用 video intro/catalog/chapter |
 
 共同参数：`searchType=1&orderType=N&page=P`；`keyword` 可空（浏览）；`category`、`includeTags` **必须传中文名**（传分类/标签 ID 返回 0 条）。
-各频道 orderType 来自 `/console/app/sort/options`；发现页用 `searchType=1 + orderType` 代替 rank 榜单（更稳）。
+各频道 orderType 来自 `/console/app/sort/options`（仅用于搜索/分类排序）；261223 增补后发现页已加真实 rank 榜单（见 §七，注意 **rank type 与 orderType 数字语义不同**）。
 
 ## 二、JWT 请求头 token 的现拼注入（核心）
 
@@ -155,15 +155,16 @@ chapUrl = https://api.25jan241318.online/uaa/chap/{ch}/{bid}/{cid}@js:UAA_chapRe
 
 - `GET /{ch}/app/{ch}/rank?type=N&count=100` —— `model` **直接是数组**（不是 `model.data` 分页信封），无 page 参数；count 可到 100。
 - `GET /{ch}/app/{ch}/collect/rank?count=100` —— 收藏榜，同样是数组信封。
-- 每频道榜单数不同：novel 5 榜（type=1 点击量 / 2 周榜 / 3 月榜 / 4 年榜 + collect 收藏榜）；video / comic / audio 各 4 榜（type=1/2/3 + collect）。
+- **type 真实语义（261223 修正，用户实测前三书名 + ProxyPin 点 tab 时序实锤）：1=周榜、2=月榜、3=年榜、4=热榜（历史总热度）**。novel 5 榜（热榜 4 / 周榜 1 / 月榜 2 / 年榜 3 + collect 收藏榜）；video / comic / audio 各 4 榜（1/2/3 + collect，无热榜 tab，抓包从无 type=4 请求）。
+- ★坑：**rank 的 type 与搜索 orderType 的数字语义完全不同**（orderType 里 1 是点击量类），首版照搬 orderType 标签导致五榜整体错位一档，用户报各榜前三才暴露；tab 真实顺序：热榜→周榜→**收藏榜（第二位）**→月榜→年榜。
 - **漫剧没有 rank 接口**：APP 漫剧排行榜页实际请求 `video/search?orderType=N&page=1&size=100&backendOnly=1`，热播榜=3、口碑榜=5、新剧榜=2（与 `/console/app/sort/options` 的 `manju.rank` 场景一致）；此形态可 `{{page}}` 翻页。
-- type=5 各频道返回空数组（没用）；video type=2 与 type=3 内容不同（周榜 45 条 vs 月榜 75 条，均非简单截断），novel type=2 与 type=3 同理，是真实的不同榜。
+- type=5 各频道返回空数组（没用）；video 周榜(type=1) 85 条 / 月榜(type=2) 43 条 / 年榜(type=3) 75 条 / 热榜(type=4) 100 条，内容各不相同（均非简单截断），novel type=2 与 type=3 同理，是真实的不同榜。
 - APK Dart 字符串池可直接看到页面名：`小说排行榜/视频排行榜/漫画排行榜/有声排行榜/漫剧排行榜`、`周榜/月榜/年榜/收藏榜/热播榜/口碑榜/新剧榜`，rank 路径常量 `/novel/app/novel/rank` 等也在池里（`mt_apk_native_search_dart` 搜 `/rank` 一次全出）。
 
 ### 2. 书源实现
 
 - `UAA_RANKS` 表配置各频道榜单；`UAA_rankUrl(S,ck,r)` 生成榜单 URL：rank/collect 形态带 `@js:UAA_withOpts(...)` 尾缀（无 `{{page}}`），漫剧形态是 `searchType=1&orderType=N&page={{page}}&size=50&backendOnly=1`。
-- `exploreUrl` 在分类按钮后追加 `type:'button'` 的「排行榜」分组标题（`url:''`，`layout_flexBasisPercent:1` 独占一行）+ 各榜单按钮（三列）。榜单是固定入口，不带排序/标签筛选参数。
+- `exploreUrl` 在分类按钮后追加 `type:'button'` 的「排行榜」分组标题（`url:''`，`layout_flexBasisPercent:1` 独占一行）+ 各榜单按钮（三列）。榜单是固定入口，不带排序/标签筛选参数；按钮顺序按 APP tab 真实顺序排（收藏榜第二位，不是最后）。
 - `UAA_list` 兼容两种信封：`model` 是数组直接用（rank），否则取 `model.data`（search）。
 
 ### 3. ★★新坑：rank 响应的数字 id 会丢精度（本次真机实锤）
@@ -187,3 +188,11 @@ function UAA_bigIdFix(t){
 - node 单测：5 频道榜单 URL 与数量、数组信封解析、搜索信封回归、数字 id 修复全 PASS。
 - LT `debug_source`：novel rank type=1（100 条→详情→8 章目录→正文）、novel collect rank（100 条→151 章目录→正文）、comic collect rank（100 条→156 话→48 图正文）、video rank type=3（75 条→单文件正片 m3u8）、audio rank type=1（50 条→mp3 直链）、manju 热播榜（50 条→15 集目录→m3u8）。
 - 双端 LAN 回读 `diffs=[]`；check_source 1/1。
+- **261223 榜单错位修正复测**：LT `eval_js` 走书源真实链路（`UAA_list` + token 注入）拉 novel 五榜前三，与用户 APP 实报逐字一致（热榜=仙子破道曲…、周榜=【加量插图版】…、月榜=刚上大学合欢宗…、年榜=只要说"帮我个忙"…、收藏榜=反派：我的母亲是大帝…）；修正后重建双端回读 diffs=[]，node 单测 ALL TESTS PASSED。
+
+### 5. 261223 修正记录：rank type ≠ orderType
+
+- 现象：书源五个榜单与 APP 对不上（书源"周榜"实为 APP 热榜内容，整体错位一档）。
+- 定位：用户报各榜前三书名 → python 直连接口拉五榜前三一次锁定错位关系 → 复用 ProxyPin 历史抓包按"用户点 tab 的请求时序"核对 tab 顺序（novel：type=4→1→collect→2→3，与报榜顺序热→周→收藏→月→年完全吻合；video/comic/audio 全程无 type=4 请求 → 无热榜 tab）。
+- 修正：`UAA_RANKS` 改为 `novel:[['热榜',4],['周榜',1],['收藏榜','collect'],['月榜',2],['年榜',3]]`，其余频道 `[['周榜',1],['收藏榜','collect'],['月榜',2],['年榜',3]]`，按钮顺序同步。
+- 经验：**排序/榜单类数字参数的语义必须用"实测数据比对"确认，不能从另一接口的 sort/orderType 标签类推**——两个接口数字形似但语义各自独立定义；抓包时序（请求发出的先后=tab 排布顺序）是低成本高置信的旁证。
