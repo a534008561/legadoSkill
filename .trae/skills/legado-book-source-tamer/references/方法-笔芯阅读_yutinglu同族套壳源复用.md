@@ -42,3 +42,12 @@
 6. 发布页查证：conf.urls.website_url 与 notify.notify_url 互证（bxydapp.com）；域名解析/请求超时时仍照用户要求写进注释+登录界面默认值，面板按「抓取失败→保留官方子域池」诚实提示，不伪造线路。
 7. 只做发现页要改 emoji：原家族 MYKINDS 的标题含 🏆/📈/📚/🌐/▾/▸，按用户「发现规则不要加 emoji」全部改纯文本（[-]/[+] 取代 ▾/▸），模拟 MYKINDS 输出 + /[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/ 正则扫 0 命中。
 8. 同族规则里的 `zd_` 状态键/`ZD_` 函数必须换成 `bx_`/`BX_`（source 级 variable 全局共用，不换会与追书大全互相污染）。
+
+
+## 2026-12-26 补丁：legado-E 登录界面按钮显示 null 的修复
+
+- 症状：同一份书源 legado-team 登录面板正常，legado-E 登录面板 7 个动态 viewName 行（📡 当前线路 + 🌐 网址1..6）显示字面 "null"。
+- 根因：V1 loginUi 的 viewName 非 null 且不是 3..19 首尾单引号字面量时走 evalUiJs(viewName)（拼 loginUrl 后 eval）。Team 侧 evaluateLoginUiScript + normalizeJsResult 会把空值转空串；E 版 SourceLoginDialog.evalUiJs 直接 source.evalJS(...).toString()，Rhino 返回 null/Undefined 时 Kotlin null.toString() → 字面 "null"。
+- 修法：loginUi 从静态 JSON 数组改成 `@js:` 动态数组 `(function(){return BX_rows()})()`，调用 loginUrl 新增的 BX_rows()：所有行只写 name、不再有 viewName；BX_rows() 从 source.get('bx_line'/'bx_sp') 拼当前线路名与网址按钮名（含 ms），每次 BX_re(jv)→reLoginView() 重算。
+- 验证：Team MCP eval_js 执行 loginUrl + 换行 + loginUi@js 返回 13 行 JSON（无 viewName、无 "null"，name 动态值正常）；1122/1125 重新落库回读一致。
+- 通用教训：V1 登录面板显示动态状态时，优先把动态文本拼进 name（用 @js: loginUi 动态数组生成），不要依赖动态 viewName 求值（Team 正常 ≠ E 正常，双版本要分别验）。
