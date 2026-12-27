@@ -261,3 +261,15 @@
 2. **Release 包 R8 混淆后 `Packages.io.legado.app.utils.*` / `help.source.*` / `api.controller.*` / `data.dao.*` / `model.rss.*` 都解析成 JavaPackage（不可调用）**，只有 `@Keep` 类（`RssSource`、`StrResponse`、`CookieStore`、`CacheManager`、`io.legado.app.help.http.*`）能拿到 JavaClass；`Packages.java.lang.Class` 与 `java.lang.reflect`、`java.io.File` 被 `RhinoClassShutter` 禁止。⇒ JS 里别指望 `Packages...ACache` 清 sortUrl 缓存（`ACache.get` 是 companion 方法且类被混淆）。
 3. 排查「规则返回空但函数单测有数据」时，最快是 **WS 诊断规则 throw `DIAG|...`** 把 `result` 长度 / `baseUrl` / 各中间量打出来；本次就是靠 `burl={{...}}` 一眼看到模板坑。
 4. 用 `{{}}` 模板 URL 的源，**任何要用 `baseUrl` 做二次请求（fetchEx/重取/翻页）的规则都必须先自己把占位符展开**（或干脆用 `result` 里解析出的链接/变量算 URL），不能假设 `baseUrl` 是已求值 URL。
+
+
+### 11.8 双版本登录面板 action 环境差异（261227 追加）
+- LT：`SourceLoginDialog.handleButtonClick` 把 `java` 覆盖为 `SourceLoginJsExtensions`（继承 `RssJsExtensions → JsExtensions`，有 `open/reLoginView/toast/longToast/ajax/md5Encode`），所以 `java.open('sort', json, null, sourceUrl)` 可打开分类页、`java.reLoginView` 可刷新面板文字。
+- E：没有 `SourceLoginJsExtensions`；登录按钮走 `source.evalJS("$loginJS\n$buttonJS") { put("result", …) }`（`BaseSource.evalJS`，bindings `java = this`，而 `interface BaseSource : JsExtensions`）。所以 E 里 `java` 是 RssSource 对象：有 `toast/longToast/ajax/getVariable/setVariable/put/get`，**没有 `open`、没有 `reLoginView`**；`source` 绑定存在（=`this`）。
+- 处置：面板里对可选能力做**能力探测**，不要假设 LT 的 `SourceLoginJsExtensions` 在 E 也有：
+  ```js
+  function MJG_L_canOpenSort(){ try { return (typeof java!=='undefined') && !!java && (typeof java.open==='function'); } catch(e){ return false; } }
+  function MJG_L_refresh(){ try { if (typeof java.reLoginView==='function'){ java.reLoginView(); return; } } catch(e){} /* E 无此方法，静默 */ }
+  ```
+  - `pickChannel` 成功后：LT 自动 `MJG_L_openSort()` 弹当前频道分类页；E 不弹，Toast 改为「请返回订阅源发现页，点右上角菜单『刷新分类』后查看该频道分类」。`MJG_L_openSort` 开头同样守卫并 Toast 说明。
+  - E/LT 的 `RssSortActivity` 菜单都有 `menu_refresh_sort → clearSortCache`（`RssSource.removeSortCache()`），这是 E 端让发现页分类跟上频道/更新 sortUrl 缓存的正规入口。
