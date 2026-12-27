@@ -181,3 +181,83 @@
    - BackstageWebView 对 html 加载会反复执行 `pollJs`（`EvalJsRunnable`，间隔 200..1000ms 最多 30 次，结果非空/非 `"null"` 即停）。**未就绪时 pollJs 必须 `return null`**；若 `return ''`，Android `evaluateJavascript` 返回 `""""` 被当成有效结果立即结束（会误以为秒返回空）。就绪后 `return JSON.stringify({...})`。
    - 实测：线路2（代理）`t=17s,rs=4,dur=22.5s` 持续增长、无错误、路由按钮 `线路1,线路2*,线路3,线路4`、清晰度 `自动*,240p,480p,720p`；线路1（直连）`t=14.7s,dur=20.9s` 同样正常（>12s 证明不是过渡广告）。
    - 结束时务必 `deleteBookSources` body `[{"bookSourceUrl":"https://mjtest.local/"}]` 删除临时书源；正式源双端用 LAN `/saveRssSources` 保存并回读（LT 32 字段一致，E 缺 `enableReadRecord` 属已知差异）。
+
+
+## 11. 261227 v2.2 全量体检修复：第四套模板 + sortUrl 线路占位符 + 真测速
+
+> 用户报障：「发布页获取到的路线明明延时是有延时的，没有超时，但是点进去还是获取不到内容」。
+> 体检资源：主站 + 7 个发布页资源镜像逐个实测；成品 v2.2 已双端 LAN 保存（LT 32 字段 ALL MATCH，E 仅缺 `enableReadRecord` 已知差异）。
+
+### 11.1 根因一：第四套列表模板（窝窝甄选 wowo214.shop）→ 卡片解析 0 条
+- `https://ww.wowo68.cfd` 302 到 `https://xn--1227-*wowosbs-*l24a.wowo214.shop`（窝窝甄选），页面是**第四套模板**，不是 mj/ws/dr 任何一套：
+  ```html
+  <a href="/?m=play&u=sh&k=166447" class="thumbnail group block" data-preview=".../preview.mp4">
+    <div class="thumb-container aspect-video">
+      <img loading="lazy" class="thumb-img" src=".../cover.jpg" alt="标题">
+      <span class="video-duration">2026-12-27</span>
+    </div>
+    <p class="video-title line-clamp-1">标题</p>
+  </a>
+  ```
+- 旧 `MJG_parseCards` 只认 class token `(?:^|\s)(?:[a-z0-9]+-)?card(?:\s|$)` → 该模板 0 卡；
+  列表页 / 第 N 页 / 分类页 / 搜索页全部同模板 → 「有延时但点进去无内容」。
+- 修（`MJG_parseCards`）：锚点 class 匹配追加 `thumbnail|video-item` token（仍要求 `href` 含 `m=play` 去重）；
+  标题正则 `class="...(card-title|video-title)..."`，再退 h1~h6、img alt；
+  图片属性顺序 `data-src → data-original → src`；`YYYY-MM-DD` 日期提取不变（`video-duration` 里就是日期）。
+- `loginUrl` 的 `MJG_L_countCards` 同步改：按 `m=play` + 同一套 class token 计数（check/测速共用）。
+
+### 11.2 根因二：sortUrl 的 ACache 把线路域名「冻」在缓存里
+- 双仓库 live 源码核实：`RssSourceExtensions.sortUrls()`（LT `resolveRssSortUrls` 同款）对 `@js:/<js>` 的 **整段脚本结果** 做 `ACache("rssSortUrl").put(md5(sourceUrl + sortUrl))`，**永不过期**；改源变量不会让缓存失效。旧实现把 `MJG_base(source)` 拼成绝对 URL 写进 `@js:` 返回值 → 缓存命中后，面板切线路对发现页/分类列表**完全不生效**。
+- 修：`MJG_sortUrls` 对相对路径输出 **请求时求值的线路占位符**：
+  ```
+  全部::{{(function(s){...读source变量 base/pin 算 origin...})(source)}}/?m=list&u=sh&k=&p={{page}}
+  ```
+  - LT `parseRssSortUrls` 原样返回含 `{{` 的 URL；E `sortUrls()` 也**特判 `url.startsWith("{{")` 原样保留**（否则会被 `getAbsoluteURL(sourceUrl,url)` 拼成主站）。
+  - 真正求值发生在 `AnalyzeUrl.replaceKeyPageJs()`（LT/E 都有）：`innerRule("{{","}}")` 用 **rule 级 evalJS**，绑定里有 `source`（`AnalyzeUrl.evalJS` 的 `bindings["source"]=source`）；**不要写成 jsLib 函数调用** —— E 版 jsLib 共享作用域里函数看不到 `source`（见《方法-E版jsLib共享作用域无source与this丢失》），把表达式内联在占位符里最稳。
+  - ⚠ 占位符表达式里不能出现连续 `}}`（`innerRule("{{","}}")` 取第一个 `}}` 收尾；对象字面量写成 `(st.pin||{})[k]` 这种 `{})`/`{};` 形式可避开）。
+  - `MJG_L_sortJson`（面板「▶直接打开当前频道的分类页」的 explicit JSON）对相对 URL 同样加占位前缀 → 该分类页也跟当前线路。
+- **缓存失效（上线必做）**：`sortUrl` 字段文本追加 `\n//v=261227.2`（末尾 JS 注释）→ `md5(sourceUrl+sortUrl)` 变化 → 旧缓存失效、首次访问重新求值出新占位符列表。以后每次改 sortUrl 语义都要追加版本注释。
+- 注意 `@js:` 的 `sortUrl` 缓存在**发现页/分类页**；`searchUrl` 无缓存（每次现算，天然跟线路）。
+
+### 11.3 ★关键新坑：RSS `ruleArticles` 的 `baseUrl` 是「sortUrl 模板」不是实际请求 URL
+- 症状：换成占位符 sortUrl 后，WS 列表变 0 且无异常、耗时只有 0.4s。真机诊断（throw DIAG）证实 rule 里 `result` HTML 有 28 卡、`MJG_parseCards(html, origin).length=28`，但规则返回 0。
+- 根因：`RssParserByRule.parseXML` 是 `analyzeRule.setContent(body).setBaseUrl(sortUrl)`——`sortUrl` 是**未求值的模板**（`{{(function...)...}}/?m=list...`）。旧 `ruleArticles` 直接把它当 `baseUrl` 拼 `furl` 给 `MJG_fetchEx`：`!pinned`（切线路后首个请求）分支必走 → `java.connect("{{...}}/?m=list...,{...}")` 失败 → 回退 `java.ajax` 拿到异常/错误正文 → `if (ex.body) html = ex.body` 把好 HTML 覆盖成错误串 → 0 卡。
+- 修：在 **规则自身作用域**（这里 `source` 可见）把 `link` 里的 `{{...}}` 逐个求值再拼 `furl`：
+  ```js
+  var outS = '', ii = 0;
+  while (true) {
+    var a = resolved.indexOf('{{', ii); if (a < 0) { outS += resolved.slice(ii); break; }
+    var b = resolved.indexOf('}}', a + 2); if (b < 0) { outS += resolved.slice(ii); break; }
+    outS += resolved.slice(ii, a);
+    var ex1 = resolved.slice(a + 2, b), val = '';
+    try { val = eval(ex1); } catch (e1) { val = ''; }
+    if ((val == null || val === '') && ex1 === 'page') val = '1';
+    outS += String(val == null ? '' : val); ii = b + 2;
+  }
+  ```
+  （`eval` 在 rule 脚本作用域内可看到 `source`；`{{page}}` 无绑定会抛错 → 兜底 '1'，仅作为 0 卡重取时的降级页码）。
+- ruleArticles 重取条件扩为 `MJG_isGate(html) || html.length < 2500 || !pinned || items.length === 0`：0 卡（新模板/落地域变动/旧 pin 失效）自动 `MJG_fetchEx` 溯源重解析并更新 pin。
+
+### 11.4 根因三（伴随）：假延时
+- 旧 `MJG_L_testAll` 只 `java.ajax(u)` 判 `body.length > 200` → 闸页(6KB)/空模板/落地页都能显示 ms；用户看到的「有延时没超时」就是这么来的。
+- 修：`MJG_L_fetchEx(jv, u+'/?m=list', u+'/', 12000)` 真过闸 + 跟跳转，再校验 `nav.channels.length>0 || countCards>0`；不满足记 `-1`（按钮显示「失败」）；`st.ms[u]=耗时ms`。
+- 实测 7 路全绿（731 / 2385 / 2058 / 1875 / 2009 / 2263 / 2146 ms）。
+
+### 11.5 频道切换（ACache 的另一半）
+- 发现页分类集合由 sortUrl 脚本输出（频道相关），缓存后切频道发现页仍显示旧频道分类（`RssSource.sortUrls()` 缓存不随变量变；`source.setSortUrl` 只改 SourceLoginActivity 里从 DB 加载的**另一个** RssSource 实例，不影响 ReadRssActivity/RssSortActivity 自己新读的实例 —— 271222 别指望它）。
+- 修：`MJG_L_pickChannel` 成功（缓存/现抓两分支）后自动 `MJG_L_openSort()`：用 `java.open('sort', json)` 打开**当前频道的 explicit 分类 JSON**（不经过 sortUrl 缓存）；Toast 说明。`MJG_L_sortJson` 已带占位符所以分类页列表也跟当前线路。
+- 另：RssSortActivity 菜单有「刷新分类」（`clearSortCache`）可手动清。
+
+### 11.6 验证一览（261227）
+- 实页：主站 + 7 镜像 `m=list` 均 24~28 卡（wowo214 由 0→28）；搜索 `dudu` 两模板各 5 卡；分类第2页 28 卡；
+  频道模型回归：`jp` 1线路6集、`javxx` 4线路、`18av` 4线路+2清晰度、`javbus` 9磁力、`zblive` 4线路直播（zb live master 正常）。
+- 变体源（`sourceUrl+?_mjt=v22`，state.base=ww.wowo68.cfd）WS：28 卡 + 9 线路正文 HTML，pin 写回落地域；
+  改变量 `st.base=https://cc.tianlai68.cfd` **不重存源** 再跑 WS → 缓存 sortUrl 占位符仍在请求时求值到 cc → 28 卡（证实线路切换生效）。
+- 双端保存回读：LT 32 字段 ALL MATCH；E 31 字段（缺 `enableReadRecord` 已知差异）；保留 E 端用户自定义 `sourceName=蜜橘视频🔞` / `sourceGroup=🔞 福利,视频,R18`。
+- WS：LT 1123 / E 1126 均 `列表大小:28` + 正文解析完成。
+
+### 11.7 ★环境新规/踩坑（261227）
+1. **新版 LegadoTeam LAN 的删除接口受「危险操作开关」限制**：`POST /deleteRssSources`（以及其它 requiresDangerousOps 路由）返回 HTTP 403 `{"errorMsg":"危险操作开关未开启（设置 → 其它设置 → 危险操作开关）"}`，`AppConfig.webDangerousOps` 默认 false 且无 LAN 接口可改；`saveRssSources` 不受限（需令牌）。⇒ **不要在用户正式源列表里建临时 variant 源**（删不掉）；能改用「临时改 jsLib/规则 + eval_js」或「两边同源克隆到独立测试设备」就不要建 variant；必须建时提前让用户打开危险操作开关或事后说明手动删。MCP `delete_sources` 只认书源，对订阅源报「未找到可删除的书源」。
+2. **Release 包 R8 混淆后 `Packages.io.legado.app.utils.*` / `help.source.*` / `api.controller.*` / `data.dao.*` / `model.rss.*` 都解析成 JavaPackage（不可调用）**，只有 `@Keep` 类（`RssSource`、`StrResponse`、`CookieStore`、`CacheManager`、`io.legado.app.help.http.*`）能拿到 JavaClass；`Packages.java.lang.Class` 与 `java.lang.reflect`、`java.io.File` 被 `RhinoClassShutter` 禁止。⇒ JS 里别指望 `Packages...ACache` 清 sortUrl 缓存（`ACache.get` 是 companion 方法且类被混淆）。
+3. 排查「规则返回空但函数单测有数据」时，最快是 **WS 诊断规则 throw `DIAG|...`** 把 `result` 长度 / `baseUrl` / 各中间量打出来；本次就是靠 `burl={{...}}` 一眼看到模板坑。
+4. 用 `{{}}` 模板 URL 的源，**任何要用 `baseUrl` 做二次请求（fetchEx/重取/翻页）的规则都必须先自己把占位符展开**（或干脆用 `result` 里解析出的链接/变量算 URL），不能假设 `baseUrl` 是已求值 URL。
