@@ -273,3 +273,63 @@
   ```
   - `pickChannel` 成功后：LT 自动 `MJG_L_openSort()` 弹当前频道分类页；E 不弹，Toast 改为「请返回订阅源发现页，点右上角菜单『刷新分类』后查看该频道分类」。`MJG_L_openSort` 开头同样守卫并 Toast 说明。
   - E/LT 的 `RssSortActivity` 菜单都有 `menu_refresh_sort → clearSortCache`（`RssSource.removeSortCache()`），这是 E 端让发现页分类跟上频道/更新 sortUrl 缓存的正规入口。
+
+---
+
+## 12. 261227 v2.3 追加：**「获取路线测速全部失效」= 发布页 Sway 页把微软域名当成了线路**（外加一个 `&&` 被 RSS sortUrl 切碎的隐藏坑）
+
+### 12.1 症状与定性
+- 用户报：「**获取的路线测速全部失效，体检是真的进不去，还是测速有问题？**」
+- 定性结论：**不是体检/站点问题，也不是测速坏了**。E 端 state 的 `sites` 被塞进 ~65 个「假线路」，`ms` 全部 `-1`：
+  `login.live.com` / `profile.live.com` / `account.live.com` / `signup.live.com` / `aka.ms` / `docs.com` / `api.office.net` / `api.onedrive.com` / `augmentation.osi.office*-int.net` / `odc.officeapps.live.com` / `sts.windows.net` / `login.windows-ppe.net` / `mem.gfx.ms` / `www.bingapis.com` / `schema.org` / `web.skype.com` / `help.vimeo.com` / `help.soundcloud.com` / `help.sketchfab.com` / `sift.azure-api.net` / `*.trafficmanager.net` / `*.cloudapp.net` / `*.contentvalidation.com` / `*.officeppe.net` / `dd.edog.docs.com:572` …（全是 Sway 运行时配置里的 URL，全部请求失败 → -1）。
+- 同时 `pin` 被写成 `{"https://login.live.com":"https://login.live.com", ...}` 这类垃圾键；`st.base` 也只剩空或垃圾。
+- 真实 7 条镜像线路本身好得很（LT eval 与 E 规则 env 实测 `fetchEx('cc.tianlai68.cfd/?m=list')` 20~28 卡；测速 731/2385/2058/1875/2009/2263/2146 ms）。
+
+### 12.2 根因 A：发布页 = 微软 Sway（JS 应用），未渲染 HTML 里没有任何真线路
+- `av.avav2.lol` 只有 3078B：`var targetUrl = "https://sway.cloud.microsoft/9fNLFiE39CvqVsBq/"`。
+- 该 Sway 页裸 HTML 57KB：**0 个真镜像**（无 tianlai/cfd/shop/avav 字样），却有 **363 个 URL / 264 个 host**（其中含 100 个形似 `eus2-000.www.sway-edog.com`、`wus2.sway-cdn.com` 的「带数字 + .com」域名，其余为 `login.live.com`、`aka.ms` 等）。
+- 旧 `MJG_L_parsePubUrls` 只挡了 `microsoft/sway/office.com/histats/cloudflare/w3.org/google/bing/youtube/twitter/facebook/t.me/github` 等少数关键词 → 在 E 上正则是把 Sway 页整个当候选源（E 无 webView 能力/能直接取到 Sway 文本）→ 65 个假域名全部入库 `sites`。LT 上因走别的分支（webView/取不到）没暴露，所以「LT 好、E 全 -1」。
+- **修法（三层防御，缺一不可）**：
+  1. `MJG_L_goodSite(u)`：根地址（`^https?://host/?$`）+ host 2~4 段、TLD 纯字母、**厂商黑名单**（microsoft/sway/office/live.com/live.net/aka.ms/docs.com/windows/azure/trafficmanager/cloudapp/gfx.ms/skype/bing/vimeo/soundcloud/sketchfab/onenote/pickit/schema.org/contentvalidation/google/…）+ **含数字才直通**、不含数字只认镜像常用廉价 TLD（cfd/shop/lol/lat/my/top/xyz/icu/sbs/cyou/bond/rest/quest/vip/club/site/online/store/fun/buzz/bar/life/world/live/ink/art/link/monster/wiki/work/today/wang/ltd）；排除发布页 `avav*.lol/lat/my`、排除主站家族（`mmo\d+.*` / `xn--*`）。
+     - 实测：对真 Sway HTML → `parsePubUrls` 返回 **0**（加 `sway` 关键词前是 100，全是 sway-cdn/sway-int/sway-edog/sway.com）。
+  2. `MJG_L_fetchPub`：解析结果始终与**内置 7 条**合并去重（`found + builtin`，去重按 host），Toast 写明「发布页解析有效 X 条 + 内置已知 Y 条」/「发布页未解析到有效线路…改用内置已知 7 条」。
+  3. **自愈**：`MJG_L_cleanSites / MJG_L_sitesOf / MJG_L_healState`；`testAll`（测速）与 `fetchPub`/`switchSite` 一律先清洗 `st.sites`、清掉假 `pin` 键、清掉假 `base` 再写回；`MJG_L_baseFromState` / `MJG_base` / `MJG_BASE_EXPR` / `MJG_L_BASE_EXPR` / header 的 Referer / loginUi 的线路按钮 全部对 base/pin 做同一套 `validBase` 校验（假域名一律回退 `origin(sourceUrl)`）。`loginUi` 自包含一份同样过滤（不能假设 loginUrl 函数可用）。
+  - 结果：E 端不修 state 也能立刻正常（面板显示内置 7 条/发现页回退源站）；用户点任意一次「测试延时/获取路线/切换」后 state 被洗白（实测 E：raw=65 → clean=7，pin 只剩 `{"":"…mmo200.shop"}`，`base=""`）。
+
+### 12.3 根因 B（★本轮新坑）：**RSS sortUrl 输出里禁止出现 `&&`**（会被 sortSeparator 切断）
+- 现象：修好上面之后，v2.3 第一次 WS 测 LT 反而 `列表大小:0`；日志里请求 URL 原样带着 `{{(function(s){…`，302 后变成 `…mmo200.shop/%7B%7B(function(s)%7B…`。
+- 根因：`RssSourceExtensions.kt`
+  ```kotlin
+  private val sortSeparator = Regex("(?:&&|\\r?\\n)+")
+  ```
+  `parseRssSortUrls()` 把 sortUrl 脚本输出**按 `&&` 和换行切分**成「名称::URL」列表。新 `MJG_BASE_EXPR` 里写了 `hook=!!m&&h.length>5&&…` → 整行被 `&&` 切成 6 段；第一段 `全部::{{(function(s){…` 没有闭合 `}}` → AnalyzeUrl 的 `replaceKeyPageJs()` 只在 `contains("{{") && contains("}}")` 同时成立时才替换 → 不替换，请求就带着字面 `{{…` 发出去 → 0 卡。
+- 对照：v2.2 旧表达式只有 `||`、没 `&&`，所以一直好好的。
+- **修法（写 `{{}}` 内嵌表达式必须遵守的 4 条铁律）**：
+  1. **不能出现 `&&`**（会被 RSS sortUrl 的 `sortSeparator` 当分隔符切断）—— 逻辑与改成嵌套 `if`；
+  2. **不能出现连续 `}}`**（`innerRule("{{","}}")` 取第一个 `}}`）—— 嵌套块写成 `} }` 或提前 `if(!cond) x=false;`；
+  3. **不要换行**（sortSeparator 也切 `\r?\n`）；
+  4. **一个表达式返回 base 字符串、无副作用**（每次请求都重新求值；`{{page}}` 由 AnalyzeUrl 的 pagePattern 接着替换）。
+- 附带：sortUrl 输出被 ACache（key=`md5(sourceUrl+sortUrl字段)`）缓存的是**脚本结果文本**（含表达式字符串本身）——改了 `MJG_BASE_EXPR` 文本要**再 bump 一次 sortUrl 字段末尾版本注释**（本轮 `//v=261227.2 → .3 → .4 → .5`）才能击穿旧缓存。
+
+### 12.4 本轮新验证手法：临时 ruleArticles + `throw new Error('…')` 直接读 E 端 state
+- 不方便起 HTTP 回传时，可把 E 源 `ruleArticles` 临时改成：
+  ```js
+  @js:
+  (function () {
+    var st = JSON.parse(String(source.getVariable() || '{}'));
+    /* …清洗/统计… */
+    source.setVariable(JSON.stringify(st));   // BaseSource.setVariable 在 LT/E 都有
+    throw new Error('HEALOK ' + JSON.stringify(汇总));
+  })()
+  ```
+  E WS debug 会收到 `com.script.ScriptException: Error: HEALOK …` 帧（`[5]`），一次 WS 既改 state 又能读到结果；**跑完必须用正式 JSON 重新 `/saveRssSources` 覆盖恢复 ruleArticles**（本轮 E 校验输出：`HEALOK raw=65 clean=7 base= pins={"":"https://xn--…mmo200.shop"}`）。
+- 探测 `{{}}` 是否会被 AnalyzeUrl 正确求值：把 debug 书源 probe（`https://temp.hlw.test/`）的 jsLib 临时换成蜜橘 jsLib，MCP `eval_js`：
+  `java.ajax('{{"http://127.0.0.1:18080/braces"}}')` → 沙盒起一个 127.0.0.1:18080 echo 服务，回 `pong` 即成功；再用 `MJG_BASE_EXPR.replace('return String(b).replace(/\\/+$/,"");','b="http://127.0.0.1:18080/long";return b;')` 拼进 `{{}}` 可测长表达式。**验完把 probe 的 jsLib 还原成 `function HLW_BASE(S){return 'https://wiki.ydpxqayt.cc'}`、header 置空**。
+
+### 12.5 验证一览（v2.3 / 261227 晚）
+- node 单测：`MJG_goodRoute / MJG_validBase / MJG_cleanSites / MJG_base / MJG_L_*`（cc.tianlai68.cfd=true；login.live.com/aka.ms/docs.com/api.office.net/:572/www.bingapis.com/schema.org/web.skype.com/avav2.lol/sway.cloud.microsoft=false；main）; 污染 state 清洗后 `sites` 过滤正确、空则回退内置 7 条；`switchSite` 保存的 state `sites` 已洗白。
+- 真页：解析真 `pub.html`（3078B）→ 0；真 `sway.html`（57KB）→ 0；加 sway 前 100。
+- 双端 LAN 保存回读：LT 0 diff；E 仅 `enableReadRecord`（已知差异），E 保留 `sourceName=蜜橘视频🔞` / `sourceGroup=🔞 福利,视频,R18`。
+- e2e WS：LT 1123 `列表大小:28 + 列表页解析完成 + 内容页解析完成`；E 1126 同样 `28 + 两个解析完成`（v=261227.5 新缓存键）。
+- E 污染 state 已用 §12.4 手法清成 `raw=65 → clean=7`，随后正式 JSON 覆盖 ruleArticles 再跑 E WS 通过（`28`）。
+- 遗留：LT 上早先建过的调试 variant（`sourceUrl+?_mjt=v22`，sourceGroup=临时调试，已禁用）因「危险操作开关」关闭无法 LAN 删除 → 提示用户手动删；probe 书源已还原。
