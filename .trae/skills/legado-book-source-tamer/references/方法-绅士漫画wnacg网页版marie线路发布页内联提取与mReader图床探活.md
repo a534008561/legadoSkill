@@ -118,3 +118,36 @@ App 内真机实测（LT `eval_js` + `java.ajax`，勿用沙盒网络下结论�
 5. 登录面板 V1 的输入框不是 `result` 而是按 `name` 存在登录信息/`jv.get(name)`；写面板函数先用 `eval(String(source.getLoginUrl()))` + mock jv 跑一遍，再上真机。
 6. 面板按钮只写 `java.put` 时，`viewName` 环境只有 `source` 可能读不到 → 三路镜像（jv/source/getVariable）。
 7. 自写 WS 调试脚本起始标记要覆盖正文/目录/发现三种入口，否则“无输出”是脚本过滤问题不是书源问题。
+
+## 十一、★★2026-12-27 全量体检修复：p_enc 加密分页（正文只剩 3 图根因）+ 图床 Accept + 韩漫分类下线
+
+> 用户反馈「打开正文只有三张图」；同轮体检发现图床 Accept 头与发现页韩漫分类 404。已修并入两端 LAN 1122/1125（readback 0 diff）、LT check_source 1/1、E WS 1126 全链路通过。
+
+### 11.1 p_enc 新协议（photos-item 只给前 3 页）
+`/photos-item-aid-{cid}.html` 的 `mReader.initData({...})` 现在字段变为：
+```
+{"page_url":[3条], "h_map":["http://img5.wnimg2.cfd"],
+ "p_enc":[[0,"base64..."],[0,"base64..."],...], "h_sig":"f7cf3dc7",
+ "page_size":[[w,h],...7条], ...}
+```
+- `page_url` **只有前 3 页**（对照 `page_size` 总页数可看出缺页：单篇 7 页=3+4；合集单章 37 页=3+34）。
+- 剩余页在 `p_enc`（`[h_map下标, 加密路径base64]`），顺序就是 `page_url` 之后追加（站点 reader JS：`idx = page_url.length + j`）。
+- 解密链（照抄 `/themes/mo/images/reader.m.mini.*.js`）：
+  1. host 归一化：小写、去端口、去尾部点、去前导 `www.`（如 `www.wnadult.shop` → `wnadult.shop`）。
+  2. `k1 = fnv32(host + '|' + "rM9#kL2$vP7!qX4")`；`h_sig` 应等于 `hex8(fnv32(host + '|' + "wN5@cG8^tB3&zH6"))`。
+  3. 每页：base64 解码→字节流 xorshift32 异或（`x = (k1 ^ imul(idx, 2654435761))>>>0`，x==0 换 `0x9E3779B9`；每字节前 `x ^= x<<13; x ^= x>>>17; x ^= x<<5`，取 `x & 255`）→ UTF-8 解码得路径 → `h_map[hi] + path`。
+  4. 索引 `idx` 是 `page_url.length + p_enc下标`（不是单纯 p_enc 下标）。
+- ★`h_sig` 按**访问域名**签发：`www.wnadult.shop` 与 `www.cloudwn.shop` 抓同一 aid 的 `h_sig` 各不同（`f7cf3dc7` vs `190076aa`），各自与自身 host 算出的 sig 匹配；因此代码要对 `pageUrl` host 算，并留已知线路 host 候选兜底（E 版 source 变量 wnHost 可能残留旧镜像 `wndoujin.shop`，同样命中）。
+- ★Rhino 兼容：`Math.imul` 无 → 自行用 16 位拆分实现并实测与 `Math.imul` 10 万随机一致；无 `atob` → `Packages.android.util.Base64.decode(str,0)`（兜底 `java.util.Base64.getDecoder().decode`），字节数组元素 `&255`；无 `TextDecoder` → 手写 UTF-8 解码；不用 `java.net.URLDecoder`（会吃 `+`）。
+- 站点 JS 在 `h_sig` 不匹配时进入「镜像拦截」（前 3 页后弹遮罩+跳 wnacglink.com）；Legado 端逻辑是匹配失败就只保留 `page_url` 的 3 张（本默认线路与候选线路均不会触发）。
+
+### 11.2 图床 Accept：必须图片优先（Glide 复用书源 header）
+- `header.Accept` 原为 `text/html,...`，实测 `t4.wnimg2.cfd` 封面请求带 text/html → `Connection reset`；带 `image/avif,image/webp,image/apng,image/*,*/*;q=0.8` → 200 正常 webp（24KB+）。
+- Legado 源码 `AnalyzeUrl.getGlideUrl()` 会用 `source.getHeaderMap()` 拉封面，所以等级 2 图片书源全局 header 的 Accept 必须图片优先；改后 HTML 搜索/详情/正文仍 200 正常（已实测）。
+- 本次沙盒到 `img2~img5` 一度 reset（网络侧），`img1` 正常；`wnd_pickImg` 的 1.8s 探活+verify 桶缓存机制不改。
+
+### 11.3 体检其他项
+- **韩漫分类整组下线**：`/albums-index-cate-19|20|21|38.html` 全 404（19 分类 / 38 合集 / 21 生肉 / 20 漢化），已从 `WND_CATES` 移除；当前有效分类= 同人誌 5(1/12/16/2)、單行本 6(9/13/17)、雜誌&短篇 7(10/14/18)、寫真&Cosplay 3、3D&漫畫 22(23/24)、AI圖集 37、全部 0。其余分类与 4 榜单×分 cate 路径逐个抓取 200。
+- 详情 `.date` 的 `7P` 归一为 `7张图`，与列表 `span.info` 的 `7張圖片` 表述一致（不改也能用，纯显示一致性）。
+- 复验：LT `debug_source` 单篇 7 图 / 合集首章 37 图；`check_source` 1/1；LAN 1122/1125 `saveBookSource` + `getBookSource` 全字段 0 diff；E WS 1126 发现 20 本 / 搜索 24 本 / 合集详情 6 话 / 目录 6 / 正文 37 图均通过。
+- 沙盒图片直链抽检：img1 + `Accept:image/*` 200 660KB RIFF/WEBP（verify 为小时级签名，改用旧页 URL 会过期，必须实时从页面解出）。
