@@ -71,7 +71,7 @@
 - **封面 coverDecodeJs**：实现同时兼容两种 result 形态（91porna 文档说真实订阅封面链是 `InputStream`，也有 `byte[]` 变体）：`typeof result.read === 'function'` → 读流；`typeof result.length === 'number'` → 直接当 byte[]；再 AES-CBC/NoPadding 解密 + 扫 PNG IEND / JPEG FFD9 尾用 `Packages.java.util.Arrays.copyOf` 截断。
 - **登录/线路面板**（免登录站点，只有线路管理）：`loginUi` 用 `@js:` 动态行（`JSON.stringify(rows)`）——发布页输入框（默认 `https://xiguaduanju8.pages.dev/`，可填站内 `/go-home/`）+「🧭 一键获取线路」+「⏱ 测试延时」+「🔍 检查线路/登录状态」+「↺ 恢复默认」+ 每个线路一个按钮（`viewName: 'XG_L_siteBtn(j)'`，文案 **ms 在最前**：`123ms host ●`）+ 底部状态 label。所有 action 分阶段 Toast；按钮文字用 `java.reLoginView()` 重绘。
   - 状态全部用 `source.get/put`（`xgLine/xgLines/xgMs/xgPub/xgChk/xgSearchTs`），规则侧同一套 key 读取；
-  - 测速探针 `GET {site}/robots.txt`，**必须读完整 body 判断含 `Disallow`**（只读前 200 字节会假阴性）；`java.ajaxAll(urls, true)` 4 条一批 + `java.connect(url,null,6000)` 单条复查；ms 用 `StrResponse.callTime()`；
+  - 测速探针 `GET {site}/robots.txt`，**必须读完整 body 判断含 `Disallow`**（只读前 200 字节会假阴性）；ms 用 `StrResponse.callTime()`；（261228 已提速：根域分组 + 短 callTimeout 探活，见 §八）
   - 失效线路（如永久地址 xiguadj.co 的 robots 无 Disallow、入口页 robots 404）会被标 `失败`，属预期（诚实标注，切换时仍会 Toast 提示）。
 - **登录环境细节**：`action` 环境只有 `java`（SourceLoginJsExtensions）/`result`，**`source` 通常不存在** → 写 `XG_L_src()` 双通道（`typeof source` → `java.getSource()`）；`viewName` 环境是 `source.evalJS(loginUrl+"\n"+viewName)`，`source`/`java`(=BaseSource) 都绑了，但**不能发网络请求**。
 
@@ -123,3 +123,26 @@
 
 - `examples/西瓜短剧_sjtu.hppsgagnf.cc_订阅源.json`（约 68KB，sourceUrl `https://sjtu.hppsgagnf.cc/`）
 - 本地成品：`/workspace/temp/sjtu/西瓜短剧_订阅源.json`；构建脚本：`/workspace/temp/sjtu/build/build.py`（jsLib/player/login 脚本均同目录）
+
+---
+
+## 八、261228 追加：测速「很久」根因与根域分组提速（61 条实测 ~7s）
+
+**症状**：面板点「⏱ 测试延时」等很久。**根因**（旧 `XG_L_testAll`）：61 条 4 条一批 `ajaxAll(urls,true)`，批里只要有一台死主机整批抛异常 → 回退成**逐条** `java.connect(url,null,6000)`；本站 61 条里真内容线只有 `hppsgagnf.cc` 根域 19 条，`hnejteoiya.cc`/`spmxknhbj.cc` 两个根域共 38 条是黑洞（连接超时），再加 4 条发布页 → 38 条死线 ×（最长 6s + 限速等待）≈ 数分钟。
+
+**实测域池真相（真机 eval 同结果）**：
+- `https://thu.hppsgagnf.cc/robots.txt` 200 含 Disallow（40~700ms，sjtu 冷启 ~1.3s）；
+- `thu.hnejteoiya.cc` / `thu.spmxknhbj.cc` 2500ms 返回 `java.io.InterruptedIOException: timeout`；
+- `zspsotstjw.cc` / `bxnpggsm.cc` / `xiguadj.co` 根页标题都是「官方最新地址发布页 · 西瓜短剧」，`/newest` 404（xiguadj robots 200 但无 Disallow，另两个 robots 404）；`xiguaai.net` SSLHandshakeException。
+- ⇒ **两段域名（host 只有两段）是「地址发布页」不是正文线路**：测速直接标「发布页」不探测，切换时拒绝并 Toast。
+
+**新测速算法（`loginurl.js` 的 `XG_L_testAll`）**：
+1. 按「根域 = host 后两段」分组（同根域子域同生共死，只探 1 条代表）；组序：当前线路根域 → 默认根域 → 发布页顺序；当前 host 提为组首代表；
+2. 代表用 `java.connect(url + '/robots.txt', null, 2500)` —— **3 参 callTimeout 真能压连接超时**（实测 2506ms 返回；E 老版无 3 参则 catch 后降级 `connect(url,null)`）；代表失败整组直接标 `-1`；
+3. 代表活着 → 其余成员 10 条一批 `java.ajaxAll(urls,true)`；**整批异常时只对该批逐条短超时探活（2.5s/条）**；`ajaxAll(urls,true)` 只有报「找不到方法」类 TypeError 才降级单参（旧 E），网络异常不二次整批；
+4. 汇总排序：可用(ms 升序) → 未测 → 失败 → 发布页；写 `xgLines/xgMs`（`-2`=发布页、`-1`=失败）；总预算 `BUDGET=15000ms`，`ALIVE_CAP=24`（够多后其它组只探代表）；
+5. 按钮文案：`123ms host ●` / `失败 host` / `发布页 host` / `未测 host`（ms 仍最前）。
+
+**实测**：`XG_L_testAll` 61 条 **7.0~7.2s**（明细：代表 0.68s + 批 10 条 0.53s + 死根域代表 2.51s×2；结果 可用19 / 失败38 / 发布页4）；`fetchPub` 1.1~2s。旧版数分钟 → 7s。
+**顺带**：`switchSite / check / fetchPub` 里裸 `java.ajax` 全换成 `XG_L_getBody / XG_L_probe1`（带 callTimeout），点到死线/发布页不再卡 15s（实测 check 死线 2.5s、切死线 3.6s、切发布页 1ms 拒绝）。
+**附**：`source.concurrentRate=''` 在 Rhino 写不进去（读回原值，`setConcurrentRate` 不存在）→ 别想临时关限速；串行探针仍吃 `1/1200` 等待（最多 +1.2s/次），所以串行次数压到根域数级。
