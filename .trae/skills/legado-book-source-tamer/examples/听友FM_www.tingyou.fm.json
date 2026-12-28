@@ -1,0 +1,62 @@
+{
+  "bookSourceComment": "听书官网：https://tingyoufm.com/listening\n永久入口：https://fmfm.tingyou.fm/（跳转至官网，不是多线路发布页）。保留旧源主键用于书架兼容。\n有声小说、评书及二级分类取自官网 filters；男频、女频是本地题材快捷分组，不是官方性别筛选。五榜全站通用。分类简介以详情为准。\n搜索本地间隔 6 秒，非站方公布阈值。游客使用，遵守站方限制。旧书请先刷新目录，临时播放链接失效时重新加载章节。",
+  "bookSourceGroup": "🎧 音频",
+  "bookSourceName": "听友FM（听友听书）",
+  "bookSourceType": 1,
+  "bookSourceUrl": "https://www.tingyou.fm",
+  "bookUrlPattern": "^https?://(?:tingyoufm\\.com|(?:www|fmfm)\\.tingyou\\.fm)/listening(?:-api)?/album/[0-9]+/?(?!\\?i=)(?:\\?[^#\\s,]*)?(?:#[^\\s,]*)?$",
+  "customButton": false,
+  "customOrder": 0,
+  "enabled": true,
+  "enabledCookieJar": false,
+  "enabledExplore": true,
+  "eventListener": false,
+  "exploreUrl": "@js:(function(){\n  var rows=[],im=typeof infoMap=='undefined'?{}:infoMap;\n  function style(n){return {layout_flexBasisPercent:n,layout_flexGrow:1}}\n  function select(title,values,fallback,w){\n    var v='';try{v=String(im[title]||'')}catch(e){}\n    if(values.indexOf(v)<0)v=fallback;\n    rows.push({type:'select',title:title,chars:values,default:v,action:'java.refreshExplore()',style:style(w)});return v;\n  }\n  function link(name,path,w){rows.push({title:name,url:TY_API+path+'&page={{page}}',style:style(w)})}\n  function head(t){rows.push({title:t,style:style(1)})}\n  var ch=select('频道',['有声小说','男频','女频','评书'],'有声小说',.32);\n  var sort=select('排序',Object.keys(TY_SORT),'播放最多',.31);\n  var state=select('状态',Object.keys(TY_STATE),'全部状态',.31);\n  head('全站榜单 · 不受筛选影响');\n  var ranks=[['最新','latest'],['热门','hot'],['推荐','recommend'],['连载','serial'],['评书','storytelling']];\n  for(var i=0;i<ranks.length;i++)link(ranks[i][0],'rank?section='+ranks[i][1],.18);\n  var c=TY_CAT[ch=='评书'?1:0],quick=ch=='男频'?[46,50,11,49,15,53,51,52,17,16,14,48]:ch=='女频'?[55,56,19,54,57,36]:null;\n  var tail='&sort='+TY_SORT[sort]+(state=='全部状态'?'':'&status='+TY_STATE[state]);\n  if(quick)head(ch+' · 按题材快捷分组');else link('全部'+c[1],'category?category='+c[0]+tail,1);\n  var types=c[2],a=[];\n  if(quick){for(var j=0;j<quick.length;j++)for(var k=0;k<types.length;k++)if(types[k][0]==quick[j])a.push(types[k])}else a=types;\n  for(var z=0;z<a.length;z++)link(a[z][1],'category?type='+a[z][0]+tail,.235);\n  return JSON.stringify(rows);\n})()",
+  "header": "{\"User-Agent\":\"Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36\",\"Referer\":\"https://tingyoufm.com/listening\",\"Accept\":\"application/json, text/plain, */*\",\"Accept-Language\":\"zh-CN,zh;q=0.9\"}",
+  "lastUpdateTime": 1798480762593,
+  "respondTime": 0,
+  "ruleBookInfo": {
+    "init": "@js:tyInfo(result,baseUrl,java)",
+    "name": "$.name",
+    "author": "$.author",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "coverUrl": "$.cover",
+    "lastChapter": "$.last",
+    "tocUrl": "$.toc"
+  },
+  "ruleContent": {
+    "content": "@js:tyPlay(result,baseUrl,java)"
+  },
+  "ruleExplore": {
+    "bookList": "@js:tyList(result,baseUrl)",
+    "name": "$.name",
+    "author": "$.author",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "coverUrl": "$.cover",
+    "lastChapter": "$.last",
+    "bookUrl": "$.url"
+  },
+  "ruleSearch": {
+    "bookList": "@js:tyList(result,baseUrl)",
+    "name": "$.name",
+    "author": "$.author",
+    "intro": "$.intro",
+    "kind": "$.kind",
+    "coverUrl": "$.cover",
+    "lastChapter": "$.last",
+    "bookUrl": "$.url",
+    "checkKeyWord": "西游记"
+  },
+  "ruleToc": {
+    "chapterList": "@js:tyToc(result,baseUrl,java)",
+    "chapterName": "$.name",
+    "chapterUrl": "$.url",
+    "updateTime": "$.time"
+  },
+  "searchUrl": "@js:tySearch(key,page,source)",
+  "weight": 0,
+  "concurrentRate": "1/1000",
+  "jsLib": "/* 听友 FM 听书：只使用官网公开接口。旧 bookSourceUrl 仅用于匹配已入架的书源。 */\nvar TY_API='https://tingyoufm.com/listening-api/';\nvar TY_CAT=[[2,\"有声小说\",[[46,\"玄幻奇幻\"],[11,\"武侠小说\"],[19,\"言情通俗\"],[21,\"相声小品\"],[14,\"恐怖惊悚\"],[17,\"官场商战\"],[15,\"历史军事\"],[9,\"百家讲坛\"],[16,\"刑侦反腐\"],[10,\"有声文学\"],[18,\"人物纪实\"],[36,\"广播剧\"],[22,\"英文读物\"],[23,\"轻音清心\"],[31,\"二人转\"],[33,\"健康养生\"],[34,\"综艺娱乐\"],[40,\"头条\"],[38,\"戏曲\"],[41,\"脱口秀\"],[42,\"商业财经\"],[43,\"亲子教育\"],[44,\"教育培训\"],[45,\"时尚生活\"],[20,\"童话寓言\"],[47,\"未分类\"],[48,\"悬疑灵异\"],[49,\"都市现代\"],[50,\"仙侠修仙\"],[51,\"科幻\"],[52,\"末世\"],[53,\"历史架空\"],[54,\"青春校园\"],[55,\"女生爱听\"],[56,\"古代言情\"],[57,\"耽美\"]]],[1,\"评书\",[[1,\"单田芳\"],[2,\"刘兰芳\"],[3,\"田连元\"],[4,\"袁阔成\"],[5,\"连丽如\"],[8,\"孙一\"],[30,\"王子封臣\"],[25,\"马长辉\"],[26,\"昊儒书场\"],[27,\"王军\"],[28,\"王玥波\"],[29,\"石连君\"],[12,\"粤语评书\"],[35,\"关永超\"],[6,\"张少佐\"],[7,\"田战义\"],[13,\"其他评书\"]]]];\nvar TY_SORT={\"综合排序\":\"comprehensive\",\"播放最多\":\"popular\",\"最近更新\":\"updated\",\"最新发布\":\"new\"};\nvar TY_STATE={\"全部状态\":\"\",\"已完结\":0,\"连载中\":1};\nfunction tyText(v){return v==null?'':String(v).trim()}\nfunction tyJson(raw,stage){\n  var s=tyText(raw).replace(/^\\uFEFF/,''),o;\n  try{o=JSON.parse(s)}catch(e){throw Error('听友FM · '+stage+(/^\\s*</.test(s)?'返回网页，检查官网是否迁移':'未收到有效数据，请稍后再试'))}\n  if(!o||typeof o!='object')throw Error('听友FM · '+stage+'数据为空');return o;\n}\nfunction tyFail(o,stage){\n  var m=tyText(o.detail||o.message||o.statusMessage);\n  if(!m||m=='成功'||/^https?:/i.test(m))m='未返回有效数据';\n  if(+o.statusCode===429||/过于频繁|太频繁/.test(m))m='请求频繁，请稍后再试';\n  throw Error('听友FM · '+stage+'：'+m.slice(0,96));\n}\nfunction tyPost(path,data){\n  var body=JSON.stringify(data).replace(/</g,'\\\\u003c').replace(/\\{\\{/g,'\\\\u007b\\\\u007b');\n  return TY_API+path+','+JSON.stringify({method:'POST',headers:{'Content-Type':'application/json'},body:body,retry:0,timeout:25000});\n}\n// 搜索及翻页共享本机冷却，未测站点阈值。无自动重试，避免重复提交。\nfunction tySearch(key,page,S){\n  var k=tyText(key),p=Math.max(1,Number(page)||1);if(!k)throw Error('请输入书名或演播者');\n  var name='ty.search.last',now=Date.now(),dt=now-Number(S.get(name)||0);\n  if(dt>=0&&dt<6000){try{Packages.java.lang.Thread.sleep(6000-dt)}catch(e){throw Error('听友FM 本地搜索保护，请稍后再试')}}\n  S.put(name,String(Date.now()));return tyPost('search',{keyword:k,page:p});\n}\n// 整合 results、items、data 及专辑详情；分类列表不补抓详情。\nfunction tyItem(t,url){\n  var id=tyText(t.id),title=tyText(t.title),a=tyText(t.author),v=tyText(t.teller),c=tyText(t.cat),q=tyText(t.type),n=+t.count;\n  if(!/^\\d+$/.test(id)||!title)return null;\n  var m=/[?&](category|type)=(\\d+)/.exec(url),i,j,f;\n  if(m)for(i=0;i<TY_CAT.length;i++){\n    f=TY_CAT[i];if(m[1]=='category'&&f[0]==m[2]){c=c||f[1];break}\n    if(m[1]=='type')for(j=0;j<f[2].length;j++)if(f[2][j][0]==m[2]){c=c||f[1];q=q||f[2][j][1];break}\n  }\n  var st=String(t.status)==='0'?'已完结':String(t.status)==='1'?'连载中':'';\n  var who=(a&&a!='佚名'?a:'');if(v&&v!=who)who+=(who?' · ':'')+'演播 '+v;\n  var tags=[];if(c)tags.push(c);if(q&&q!=c)tags.push(q);if(st)tags.push(st);\n  return {name:title,author:who||a||'佚名',kind:tags.join(','),cover:tyText(t.cover_url).replace(/^\\/\\//,'https://'),intro:tyText(t.synopsis||t.description||t.intro),last:n>0?(st=='连载中'?'更新至'+n+'集':'共'+n+'集'):'',url:TY_API+'album/'+id,toc:TY_API+'chapters/'+id};\n}\nfunction tyList(raw,url){\n  var o=tyJson(raw,'列表'),u=String(url),m=/[?&]page=(\\d+)/.exec(u),p=m?+m[1]:1,l=new Packages.java.util.ArrayList(),seen={};\n  // 分类页末尾再下拉会返回 Nuxt 404；不能把首页、限频或其他错误当作空列表。\n  if(p>1&&/\\/category\\?/.test(u)&&Number(o.statusCode)===404)return l;\n  if(p>1&&((o.page&&+o.page!==p)||(o.pages&&+o.pages<p)))return l;\n  var a=o.results||o.items||o.data;if(!Array.isArray(a))tyFail(o,'列表');\n  for(var i=0;i<a.length;i++){var r=a[i]&&tyItem(a[i],u);if(!r||seen[r.url])continue;seen[r.url]=1;l.add(JSON.stringify(r))}\n  if(a.length&&!l.size())tyFail(o,'列表字段');return l;\n}\n// 支持分享页及老书架的旧域名；仅 HTML 跳转时补拉相同专辑，业务错误不重试。\nfunction tyLoad(raw,url,path,J){\n  var m=/\\/(?:album|chapters)\\/(\\d+)/.exec(String(url)),s=tyText(raw);\n  if(m&&/^</.test(s)&&(/\\/listening\\/album\\//.test(String(url))||/^https?:\\/\\/(?:www|fmfm)\\.tingyou\\.fm\\//i.test(String(url))))s=J.ajax(TY_API+path+'/'+m[1]);\n  var o=tyJson(s,path=='album'?'详情':'目录');\n  if(o.available===false)tyFail(o,'专辑不可用');\n  if(m&&o.id!=null&&String(o.id)!=m[1])throw Error('听友FM · 专辑编号不一致');return o;\n}\nfunction tyInfo(raw,url,J){var o=tyLoad(raw,url,'album',J),r=tyItem(o,'');if(!r)tyFail(o,'详情');return JSON.stringify(r)}\nfunction tyPlayReq(id,n){return tyPost('play',{album_id:String(id),chapter_idx:Number(n)})}\n// 目录一次返回全集。按服务器 index 升序，绝不把章节 id 或数组下标当作集号。\nfunction tyToc(raw,url,J){\n  var o=tyLoad(raw,url,'chapters',J),id=tyText(o.id),a=o.chapters,l=new Packages.java.util.ArrayList(),seen={};\n  if(!/^\\d+$/.test(id)||!Array.isArray(a))tyFail(o,'目录');\n  a.sort(function(x,y){return +x.index-+y.index});\n  for(var i=0;i<a.length;i++){\n    var x=a[i],n=Number(x.index);if(!/^[1-9]\\d*$/.test(String(n)))throw Error('听友FM · 无效集号');\n    if(seen[n])continue;seen[n]=1;\n    var d=Number(x.duration),time=d>0?Math.floor(d/60)+':'+('0'+Math.floor(d%60)).slice(-2):'';\n    l.add(JSON.stringify({name:tyText(x.title)||('第'+n+'集'),url:tyPlayReq(id,n),time:time}));\n  }\n  if(+o.count>l.size())throw Error('听友FM · 目录不完整：'+l.size()+'/'+o.count+'，请稍后刷新');return l;\n}\n// 新章直接 POST；旧目录 ?i= 集号单独兼容。只返回本次播放地址，不保存临时链接。\nfunction tyPlay(raw,url,J){\n  var u=String(url),m=/\\/album\\/(\\d+)\\?i=(\\d+)/.exec(u);\n  if(m)raw=J.ajax(tyPlayReq(m[1],m[2]));\n  var o=tyJson(raw,'播放'),v=tyText(o.play_url);if(!/^https?:\\/\\/[^\\s]+$/.test(v))tyFail(o,'播放');return v;\n}\n"
+}
