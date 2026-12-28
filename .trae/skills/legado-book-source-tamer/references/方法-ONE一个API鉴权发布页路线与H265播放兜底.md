@@ -612,3 +612,8 @@ Legado-E 的 Rhino 是较老的 `org.mozilla.javascript`，与 LegadoTeam 的 `o
   - **downloadFile 同名跳过（实测）**：已存在文件时返回 rel 但不覆盖——重复解密管线安全，但也意味着**不能用 downloadFile 探测存在性**（对不存在文件会写入空内容并永久占位、堵死后续真写入）；探测只能用 `readFile(rel) !== null`。
   - toast 改进：有缓存时报「复用本地缓存 X/Y 段，需下载 Z 段」，进度改为「X/Y 段（百分比）」。
 - **物理结论（如实告知用户）**：单章整片首次打开 = 纯下载时间（60MB ÷ 带宽；晚高峰 ≈8 分钟，非高峰更快），解密过则 24h 内秒开、之后秒级重建；电台 27 段 ≈15~20s 不受影响。若要「秒开」唯一出路是恢复分段章节（首章 4 段 4.9s），属用户取舍。
+
+
+### 12.20 261229 同类书源映射勘误（优先于 §12.18 的类型表）
+
+§12.18 中“1=漫画 / 2=音频”的通用结论与本次核对的 LegadoTeam/legado 和 Luoyacheng/legado-E 两仓 `BookSourceType.kt` 都相反，禁止直接据此修改其他源。两仓这次均为 `default=0, audio=1, image=2, file=3, video=4`。`BookType.audio=32` 属于书籍运行时位标志。须按安装版本复核 `BookSourceType` → `getBookType()` → 打开方式；规则调试取到链接不证明 UI 已分流成功。此次只勘误文档，不改 ONE 的任何源。详见 [听友 FM 的域名迁移和音频验收](方法-多域名代际迁移与线路池故障转移.md) §8。
