@@ -124,25 +124,20 @@ s;
 - **★本轮新证（Legado CookieStore 侧）：该 Cookie 过了 Max-Age=120 也仍能从 `get_cookies` 读到**
   （实测隔了 6.9 分钟、`get_cookies` 仍返回 `ss_search_delay=1`）→ 干等 2 分钟根本不够，**必须每次搜索前删键**。
 
-本成品的三层（均在 LT/E 实测）：
+本成品做法（**261229 晚按用户要求改为 removeCookie 绕过，不再本地节流**；LT/E 实测）：
 
-1. **删键**（searchUrl 的 @js 里，get+filter+set；不能用 removeCookie 删整域）：
+1. **搜索前 removeCookie 清整域**（searchUrl 的 @js 第一步，与旧源 `{{cookie.removeCookie(source.key)}}` 同做法）：
    ```js
-   var ck=String(cookie.getCookie(u)||'');
-   if(ck.indexOf('ss_search_delay')>=0){
-     var keep=[], parts=ck.split(';');
-     for(var i=0;i<parts.length;i++){
-       var p=String(parts[i]).replace(/^\s+|\s+$/g,'');
-       if(!p) continue;
-       if(String(p.split('=')[0]).replace(/^\s+|\s+$/g,'')!=='ss_search_delay') keep.push(p);
-     }
-     cookie.setCookie(u, keep.join('; '));
-   }
+   var u='https://m.shoujixsw.com';
+   try{ cookie.removeCookie(u); }catch(e){}
+   try{ /* 再逐键剔除 ss_search_delay 兜底（getCookie → split(';') 过滤 → setCookie 回写） */ }catch(e){}
    ```
-2. **本地 125 秒节流**（遵守站点的 2 分钟提示，不主动探测）：`source.getVariable()` 存上次搜索时间戳，
-   没到时间就 `throw new Error('手机小说网搜索间隔约 2 分钟，请 N 秒后再搜索')`；成功后 `source.setVariable(now)`。
-3. **loginCheckJs 兜底**：body < 500 且含「搜索间隔」→ `throw new Error('手机小说网提示：搜索间隔 120 秒…')`
-   （`result.body` 用 `typeof y==='function'?y.call(x):y` 双通道取）。
+   - `cookie.removeCookie(url)` 清该域全部 Cookie（持久+会话+WebView）；本站游客可读、登录只影响书架，整域清没有副作用。
+   - 实测：搜索后 `get_cookies` 能读到 `ss_search_delay=1`，**紧接着立刻再搜**仍 100 条成功
+     （LT 连续两次 debug_source 搜索 + `check_source` 1/1；E WS 1126 连续两次搜索均成功）→ 120 秒限制被绕过。
+2. **去掉本地节流**：原 125 秒 source 变量节流已按用户要求删除；**loginCheckJs 兜底保留**：
+   body < 500 且含「搜索间隔」→ `throw new Error('手机小说网提示：搜索间隔 120 秒…')`
+   （`result.body` 用 `typeof y==='function'?y.call(x):y` 双通道取；用于 removeCookie 失效或其它客户端撞限时给明确提示）。
 
 注意照抄要点：
 

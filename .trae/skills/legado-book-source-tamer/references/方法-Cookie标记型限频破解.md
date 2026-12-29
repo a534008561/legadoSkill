@@ -294,7 +294,7 @@ function stripCk(url, KEY) {
 - 同款 `ss_search_delay`（Max-Age=120）：被拦响应 **HTTP 200** + `<script>alert("搜索间隔: 120 秒");window.history.go(-1);</script>`（约 60 字节，列表解析出 0 条）。
 - ★新证：Legado 的 CookieStore 过了 Max-Age 仍留着 `ss_search_delay=1`（实测等 6.9 分钟后 `get_cookies` 仍读到），
   所以“干等 2 分钟就放行”在这版 App 上不成立——**每次搜索前必须删键**（getCookie→split(';') 过滤→setCookie 回写）。
-- 该源同时加了 125 秒本地节流（`source.getVariable()` 存时间戳，未到点 throw 提示）和 `loginCheckJs` 文案兜底；
+- 该源最初加了 125 秒本地节流，261229 晚按用户要求改成 **searchUrl 里 `cookie.removeCookie(url)` 清整域**绕过 120 秒限制并去掉本地节流（实测搜索后立刻再搜 100 条成功，LT 连搜 2 次+check_source 1/1、E WS 连搜 2 次均通过）；`loginCheckJs` 文案兜底保留；
   `searchUrl` 用整条 `@js:`（返回 `'/search/,'+JSON.stringify({...})`）在 LT 实测可用（对照第 6 条避坑清单的版本差异，以实机为准）。
 - `result.body` 双通道取值（`typeof body==='function'?body.call(result):body`）在 LT 均正常。
 - 详见 [[方法-手机小说网ss_wap_bqg镜像域AJAX正文与搜索Cookie节流]]。
