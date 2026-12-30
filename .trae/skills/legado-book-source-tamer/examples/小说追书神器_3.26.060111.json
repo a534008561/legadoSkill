@@ -1,0 +1,68 @@
+{
+ "bookSourceComment": "小说追书神器 3.26.060111（com.bytefly.shenqi.release）内置书城书源。\n书城接口：http://101.43.167.33:8080（/v1/api/book/get/all/{page}/{size}、/v1/api/book/by/channel POST）。\n搜索：七猫官方 /search/v1/words；详情/目录/正文：七猫官方接口（api-bc.wtzw.com / api-ks.wtzw.com），AES 正文解密。\n无需登录（游客可读）；无网址发布页；已设 concurrentRate 1,1000 限速。",
+ "bookSourceGroup": "小说",
+ "bookSourceName": "小说追书神器",
+ "bookSourceType": 0,
+ "bookSourceUrl": "http://101.43.167.33:8080",
+ "bookUrlPattern": "^https?://api-bc\\.wtzw\\.com/api/v4/book/detail\\?.*\\bid=\\d+.*$",
+ "customOrder": 0,
+ "enabled": true,
+ "enabledCookieJar": true,
+ "enabledExplore": true,
+ "concurrentRate": "1,1000",
+ "header": "{\"User-Agent\": \"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\", \"Accept-Language\": \"zh-CN,zh;q=0.9\"}",
+ "lastUpdateTime": 0,
+ "loginUrl": "",
+ "loginUi": "",
+ "loginCheckJs": "",
+ "jsLib": "var DSS_KEY = 'd3dGiJc651gSQ8w1';\n\nfunction DSS_md5(java, s) { return String(java.md5Encode(String(s))); }\n\nfunction DSS_sign(java, obj) {\n    var ks = Object.keys(obj).sort();\n    var a = [];\n    for (var i = 0; i < ks.length; i++) a.push(ks[i] + '=' + obj[ks[i]]);\n    return DSS_md5(java, a.join('') + DSS_KEY);\n}\n\nfunction DSS_h(java) {\n    var h = {'app-version': '51110', 'platform': 'android', 'reg': '0', 'AUTHORIZATION': '',\n        'application-id': 'com.****.reader', 'net-env': '1', 'channel': 'unknown', 'qm-params': ''};\n    h['sign'] = DSS_sign(java, h);\n    return h;\n}\n\nfunction DSS_qs(obj) {\n    var ks = Object.keys(obj);\n    var a = [];\n    for (var i = 0; i < ks.length; i++) a.push(encodeURIComponent(ks[i]) + '=' + encodeURIComponent(String(obj[ks[i]])));\n    return a.join('&');\n}\n\nfunction DSS_detailUrl(java, id) {\n    var p = {id: String(id), imei_ip: '2937357107', teeny_mode: '0'};\n    p['sign'] = DSS_sign(java, p);\n    return 'https://api-bc.wtzw.com/api/v4/book/detail?' + DSS_qs(p) + ',' + JSON.stringify({headers: DSS_h(java)});\n}\n\nfunction DSS_tocUrl(java, id) {\n    var p = {id: String(id)};\n    p['sign'] = DSS_sign(java, p);\n    return 'https://api-ks.wtzw.com/api/v1/chapter/chapter-list?' + DSS_qs(p) + ',' + JSON.stringify({headers: DSS_h(java)});\n}\n\nfunction DSS_searchUrl(java, key, page) {\n    var p = {gender: '3', imei_ip: '2937357107', page: String(page), wd: String(key)};\n    p['sign'] = DSS_sign(java, p);\n    return 'https://api-bc.wtzw.com/search/v1/words?' + DSS_qs(p) + ',' + JSON.stringify({headers: DSS_h(java)});\n}\n\nfunction DSS_indexUrl(java, tab) {\n    var p = {gender: '2', tab_type: String(tab), read_preference: '0', book_privacy: '1', category_new_hot: '0'};\n    p['sign'] = DSS_sign(java, p);\n    return 'https://api-bc.wtzw.com/api/v5/category/index?' + DSS_qs(p) + ',' + JSON.stringify({headers: DSS_h(java)});\n}\n\nfunction DSS_catUrl(java, tab, cid, page) {\n    var p = {gender: String(tab), category_id: String(cid), need_filters: '1', page: String(page),\n        book_preference: String(tab), book_privacy: '1', need_supplement: '0', read_preference: '2',\n        category_type: '2', from: '4', over: '-99', words: '-99', sort: '-99'};\n    p['sign'] = DSS_sign(java, p);\n    return 'https://api-bc.wtzw.com/api/v5/category/get-list?' + DSS_qs(p) + ',' + JSON.stringify({headers: DSS_h(java)});\n}\n\nfunction DSS_channelUrl(java, tab, page) {\n    var body = {bookChannel: Number(tab), pageSize: 20, pageNum: Number(page)};\n    return 'http://101.43.167.33:8080/v1/api/book/by/channel,' + JSON.stringify({method: 'POST', body: body});\n}\n\nfunction DSS_clean(s) { return String(s || '').replace(/<[^>]*>/g, ''); }\n\nfunction DSS_normSearch(java, result) {\n    var j = JSON.parse(String(result));\n    var arr = (j.data && j.data.books) || [];\n    var out = new Packages.java.util.ArrayList();\n    for (var i = 0; i < arr.length; i++) {\n        var b = arr[i];\n        out.add(JSON.stringify({\n            name: DSS_clean(b.original_title || b.title),\n            author: String(b.original_author || b.author || ''),\n            coverUrl: String(b.image_link || ''),\n            intro: DSS_clean(b.intro),\n            kind: String(b.ptags || ''),\n            wordCount: String(b.sub_title || ''),\n            lastChapter: '',\n            score: String(b.score || ''),\n            isOver: String(b.is_over || ''),\n            updateTime: '',\n            bookUrl: DSS_detailUrl(java, b.id),\n            tocUrl: DSS_tocUrl(java, b.id)\n        }));\n    }\n    return out;\n}\n\nfunction DSS_normExplore(java, result) {\n    var j = JSON.parse(String(result));\n    var d = j.data || {};\n    var out = new Packages.java.util.ArrayList();\n    var i, b;\n    if (d.books) {\n        var arr = d.books || [];\n        for (i = 0; i < arr.length; i++) {\n            b = arr[i];\n            var bau = String(b.author || b.original_author || '');\n            var bkind = String(b.sub_title || b.ptags || '');\n            var bwc = String(b.sub_title || '');\n            var blast = '';\n            var bov = '';\n            var btime = '';\n            try {\n                var db = JSON.parse(java.ajax(DSS_detailUrl(java, b.id))).data.book;\n                if (db) {\n                    bau = String(db.author || bau);\n                    bwc = String(db.words_num || bwc);\n                    blast = String(db.latest_chapter_title || '');\n                    bov = String(db.is_over || '');\n                    btime = String(db.update_time || '');\n                    var bt = db.book_tag_list || [];\n                    var bts = [];\n                    for (var z = 0; z < bt.length; z++) bts.push(String(bt[z].title || ''));\n                    if (bts.length) bkind = bts.join(',');\n                }\n            } catch (e) {}\n            out.add(JSON.stringify({\n                name: DSS_clean(b.title || b.original_title),\n                author: bau,\n                coverUrl: String(b.image_link || ''),\n                intro: DSS_clean(b.intro),\n                kind: bkind,\n                wordCount: bwc,\n                lastChapter: blast,\n                score: String(b.score || ''),\n                isOver: bov,\n                updateTime: btime,\n                bookUrl: DSS_detailUrl(java, b.id),\n                tocUrl: DSS_tocUrl(java, b.id)\n            }));\n        }\n        return out;\n    }\n    var list = d.list || [];\n    for (i = 0; i < list.length; i++) {\n        b = list[i];\n        var tags = '';\n        try {\n            var tg = b.bookTag || [];\n            var tn = [];\n            for (var k = 0; k < tg.length; k++) tn.push(String(tg[k].name || ''));\n            tags = tn.join(',');\n        } catch (e) { tags = ''; }\n        out.add(JSON.stringify({\n            name: String(b.bookName || ''),\n            author: String(b.author || ''),\n            coverUrl: String(b.imgUrl || ''),\n            intro: DSS_clean(b.description),\n            kind: tags,\n            wordCount: String(b.wordCount || ''),\n            lastChapter: '',\n            score: String(b.rate || ''),\n            isOver: String(b.completed || ''),\n            updateTime: String(b.lastUpdateTime || ''),\n            bookUrl: String(b.bookUrl || ''),\n            tocUrl: String(b.tocUrl || '')\n        }));\n    }\n    return out;\n}\n\nfunction DSS_explore(java, source, infoMap) {\n    var ch = String((infoMap && infoMap['频道']) || '男频');\n    var tab = ch == '女频' ? 2 : (ch == '图书' ? 3 : 1);\n    var out = [];\n    out.push({title: '频道', type: 'select', chars: ['男频', '女频', '图书'], default: '男频', action: 'java.refreshExplore();'});\n    out.push({title: '书城全部', url: 'http://101.43.167.33:8080/v1/api/book/get/all/{{page}}/20', style: {layout_flexGrow: 1, layout_flexBasisPercent: 1}});\n    out.push({title: '书城频道', url: '{{DSS_channelUrl(java,' + tab + ',page)}}', style: {layout_flexGrow: 1, layout_flexBasisPercent: 1}});\n    try {\n        var sj = java.ajax(DSS_indexUrl(java, tab));\n        var gl = (JSON.parse(String(sj)).data || {}).category_list || [];\n        for (var i = 0; i < gl.length; i++) {\n            var g = gl[i];\n            out.push({title: String(g.show_title || g.title || ''), type: 'text', style: {layout_flexGrow: 1, layout_flexBasisPercent: 1}});\n            var cl = g.list || [];\n            for (var k = 0; k < cl.length; k++) {\n                var c = cl[k];\n                if (!c.category_id) continue;\n                out.push({title: String(c.title || ''), url: '{{DSS_catUrl(java,' + tab + ',' + c.category_id + ',page)}}', style: {layout_flexGrow: 1, layout_flexBasisPercent: 0.2}});\n            }\n        }\n    } catch (e) {\n        out.push({title: '分类加载失败', type: 'text', style: {layout_flexGrow: 1, layout_flexBasisPercent: 1}});\n    }\n    return JSON.stringify(out);\n}",
+ "exploreUrl": "@js:DSS_explore(java, source, infoMap)",
+ "ruleExplore": {
+  "bookList": "@js:DSS_normExplore(java, result)",
+  "name": "$.name",
+  "author": "$.author",
+  "coverUrl": "$.coverUrl",
+  "intro": "$.intro",
+  "kind": "$.kind",
+  "wordCount": "$.wordCount",
+  "lastChapter": "$.lastChapter",
+  "updateTime": "$.updateTime",
+  "bookUrl": "$.bookUrl"
+ },
+ "searchUrl": "@js:DSS_searchUrl(java, key, page)",
+ "ruleSearch": {
+  "bookList": "@js:DSS_normSearch(java, result)",
+  "name": "$.name",
+  "author": "$.author",
+  "coverUrl": "$.coverUrl",
+  "intro": "$.intro",
+  "kind": "$.kind",
+  "wordCount": "$.wordCount",
+  "lastChapter": "$.lastChapter",
+  "updateTime": "$.updateTime",
+  "bookUrl": "$.bookUrl"
+ },
+ "ruleBookInfo": {
+  "init": "$.data.book",
+  "name": "$.title",
+  "author": "$.author",
+  "coverUrl": "$.image_link",
+  "intro": "$.intro",
+  "kind": "{{$.book_tag_list[*].title##\\s##,}}",
+  "lastChapter": "$.latest_chapter_title",
+  "wordCount": "$.words_num",
+  "updateTime": "$.update_time",
+  "tocUrl": "@js:DSS_tocUrl(java, '{{$.id}}')"
+ },
+ "ruleToc": {
+  "chapterList": "$.data.chapter_lists@put:{bid:$.data.id}",
+  "chapterName": "$.title",
+  "chapterUrl": "$.id",
+  "updateTime": "{{$.words}}字"
+ },
+ "ruleContent": {
+  "content": "@js:\nvar javaImport = new JavaImporter();\njavaImport.importPackage(\n    Packages.java.lang,\n    Packages.javax.crypto.spec,\n    Packages.javax.crypto,\n    Packages.java.util\n);\nwith(javaImport) {\n    function decode(content) {\n        var ivEncData = Base64.getDecoder().decode(String(content));\n        var key = SecretKeySpec(String(\"242ccb8230d709e1\").getBytes(), \"AES\");\n        var iv = IvParameterSpec(Arrays.copyOfRange(ivEncData, 0, 16));\n        var chipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\n        chipher.init(2, key, iv);\n        return String(chipher.doFinal(Arrays.copyOfRange(ivEncData, 16, ivEncData.length)));\n    }\n}\n\n\nsign_key='d3dGiJc651gSQ8w1'\n\nparams={'id':String(java.get('bid')),'chapterId':String(baseUrl.split(\"/\").pop())}\n\nvar urlEncode = function (param, key, encode) {  \n  if(param==null) return '';  \n  var paramStr = '';  \n  var t = typeof (param);  \n  if (t == 'string' || t == 'number' || t == 'boolean') {  \n    paramStr += '&' + key + '=' + ((encode==null||encode) ? encodeURIComponent(param) : param);  \n  } else {  \n    for (var i in param) {  \n      var k = key == null ? i : key + (param instanceof Array ? '[' + i + ']' : '.' + i);  \n      paramStr += urlEncode(param[i], k, encode);  \n    }  \n  }  \n  return paramStr;  \n};\n\nheaders={'app-version':'51110','platform':'android','reg':'0','AUTHORIZATION':'','application-id':'com.****.reader','net-env':'1','channel':'unknown','qm-params':''}\nheaders['sign']=String(java.md5Encode(Object.keys(headers).sort().reduce((pre,n)=>pre+n+'='+headers[n],'')+sign_key))\nparamSign=String(java.md5Encode(Object.keys(params).sort().reduce((pre,n)=>pre+n+'='+params[n],'')+sign_key))\nparams['sign']=paramSign\nurl=\"https://api-ks.wtzw.com/api/v1/chapter/content?\"+urlEncode(params)\ndecode(JSON.parse(java.ajax(url+','+JSON.stringify({\"headers\":headers}))).data.content)"
+ },
+ "variableComment": "DSS_* 为书源内部签名/URL 工具函数，无用户变量。",
+ "weight": 0
+}
