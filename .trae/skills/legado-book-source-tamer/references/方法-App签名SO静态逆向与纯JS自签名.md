@@ -300,3 +300,21 @@ https?://(?:goway|dl|...)\.reader\.yueyouxs\.com/goway/goread/app/book/detail\?b
 且正文 token 为 10 秒窗口 `md5(hash+(int(ts/10000)+5)+"v4")`。完整配方、4 条伪 URL 通道和
 `ruleToc` 无 `tocUrl` / `check_source` 无 `page` / LAN 回读 3 个默认字段等坑见：
 → [方法-APK原生查表签名与伪URL通道书源-小说迷.md](方法-APK原生查表签名与伪URL通道书源-小说迷.md)
+
+## 14. ★★ 同源换壳 App 迁移：platId/appVersion 租户路由与 split APK（风阅小说 5.0.8.1，261230 增补）
+
+同方法新壳：风阅小说 `com.ifnovel.read` 5.0.8.1（versionCode 5000801），接口域/签名库/静态密钥与青橙相同（`goway.reader.yueyouxs.com`、`dl.reader.yueyouxs.com`、`libnative-lib.so`、SK=`NiozHhg/lMm5ja-DVEV_jzk$,t0B4*$5`、RK=`snY%169j`），但**不能直接套用青橙的 COMMON**：风阅走 `platId=9` + 自己的 appId/appVersion，且发现/搜索按租户过滤。
+
+1. **split APK 的 native 库不在 base APK**：`mt_apk_list_entries(prefix=lib/)` 返回 0 并不代表没有 SO；风阅的 `lib/arm64-v8a/libnative-lib.so` 在 XAPK 分卷 `config.arm64_v8a.apk` 里。解压该 split 后用 `readelf -Ws` / `objdump -d` 定位 `Java_com_yueyou_adreader_util_J_*` 和 `get_sk` / `get_rk`。
+2. **platId 是租户键，不是固定 2**：风阅调用链 `YYUrl.signUrl → fydg(..., platId=9)`，真实 COMMON 为：
+   `platId=9&appId=com.ifnovel.read&channelId=yueyou&appVersion=5.0.8&srcChannelId=yueyou&time=1794411627&_s=0D8E1B4226B86B69A867999DE9F2C505&mode=1&verCode=5000801&insTs=1794411459`。
+   - platId=2 + com.ifnovel.read：搜索 count=0；详情仍可能 code=0（**详情通≠整个租户对**）。
+   - platId=9 + com.qingcheng.reader：搜索 count=0。
+   - platId=9 + com.ifnovel.read：搜索 count=15036，详情/目录/正文全通。
+   - 换壳迁移先找签名入口里的 platId 字面量和 App 包名，不要只换 appId。
+3. **appVersion 要按 SDK 归一**：`k9.fy0a.fy8c(ctx)` 取 `versionName` 按 `.` 分割；段数 > 3 时丢掉最后一段并 join 前面的 -> `5.0.8.1` 归一为 **`5.0.8`**，verCode=`5000801`。渠道取 manifest 的 `YueYouChannelId=yueyou`（`a0.b()` 也读本地 `key_channel` 缓存）。风阅的 `channelId`/`srcChannelId` 都是 `yueyou`。
+4. **发现页频道随租户变化**：风阅 platId=9 下 `classify/v352/search` 的频道 11 男生（count 7398）/ 21 女生（5907）/ 41 短篇（1735）有书，**31 图书 count=0**；因此本源只挂男生/女生/短篇，`common` 榜单只挂 11/21（短篇无通用榜单）。sectionId 3066/3068/2747/2748/2751/3227/3228 在 platId=9 仍有效（3066 返回 48 本）。
+5. **旧 §1 纠偏**：`Java_com_yueyou_adreader_util_J_hmd5RK` / `denRK` 反汇编里首参（APK 签名 hex）**完全未使用**，实际取 `get_rk()` = `snY%169j`；因此 `uth = HMAC-MD5(RK, tmpToken+"&"+time)` 在纯 JS 可算（验证：HMAC-MD5('snY%169j','5b341a7e-...&1794411627') = 21920cda455ba0f3883dc675899c5354）。但实测把静态 R0 里的 `tmpToken` 换成 autoLogin 返回的新 token 后服务端回 code 18 参数错误，旧静态 R0 仍可用 -> **冻结票据继续用旧 R0 最稳**，不要擅自改 `tmpToken`/`uth`。
+6. **分类分页与 `::` 调试**：分类 POST 用 `UrlOption.js` 按 `page` 现签；服务端会用 query 的 `page=2` 覆盖 body 里写死的 `page=1`（实测 body page=2 与 query page=2 返回同一批书）。MCP `debug_source ::<url>` 若只传签名 URL 而**不带 UrlOption 的 `,{method,body,headers}`**，POST body 不会发送，分类列表变 0 本（假阴性）；要把 `,{...}` 一起传入。
+7. **验证闭环**：`source_lint.py` 全过；Node new Function 编译全部 @js/jsLib/loginUrl 通过；MCP `eval_js` 用 Rhino 重算 `_p` 命中离线向量；`check_source 1/1`；`debug_source` 搜索「斗破苍穹」20 本 → 详情《兽破苍穹》 → 目录 2281 章 → 正文正常；发现分类第 2 页 20 本、section 3066 48 本、rank/v4/index classify=21 20 本；面板 `FYL_selfTest` 通过、`FYL_checkLogin` 游客态可用 68ms；23KB 文件经 LAN `192.168.10.3:1122`（带 x-legado-token）/ `1125`（免 token）双端保存，回读业务字段一致（App 自动补 `enabledCookieJar=true`）。
+8. 成品：`examples/风阅小说_5.0.8.1.json`（23KB，bookSourceUrl=`https://goway.reader.yueyouxs.com`，concurrentRate=`1/1500`，UA=`okhttp/4.10.0`，bookUrlPattern=`^https?://(?:hw-)?goway\.reader\.yueyouxs\.com/goway/goread/app/book/detail\?bookId=\d+(?:&.*)?$`）；案例：`examples/风阅小说_5.0.8.1_制作案例.md`。搜索限速 1/1500，勿频繁搜索。
