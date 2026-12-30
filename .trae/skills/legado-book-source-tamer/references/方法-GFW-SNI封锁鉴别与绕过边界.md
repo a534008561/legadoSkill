@@ -776,3 +776,62 @@ String(source.get('pxproxy'))   // 应恢复为原值
 - MCP `debug_source`：搜索 14 本 → 详情 → 目录 8 页 399 章 → 正文 2 页且标题 `(1/2)` 与「本章总页数:2」一致，无串章。
 - `debug_source ::分类URL`：发现页 10 本、字段齐全、封面为 IP 直链。
 - `check_source` 通过；LAN 1122/1125 `/saveBookSource` 均 isSuccess=true，`/getBookSource?url=` 回读字段一致。
+
+
+---
+
+## 二十六、2026-12-30 复核：HTTP/3 工作区成功 ≠ 阅读可直接接入；官方网页接口候选与 Cronet 保域名补丁
+
+本轮目标：尝试让「🌈pixiv小说」在当前国内网络免代理、免 VPN 直连 Pixiv 官方服务器。**结论仍不是书源层已完成修复**；新增可直接复用的证据、接口与补丁设计如下。
+
+### 26.1 网络边界新复核
+
+- `www.pixiv.net`、`app-api.pixiv.net` 以及 `pixiv.net`、`oauth.secure.pixiv.net`、`accounts.pixiv.net`、`dic.pixiv.net`、`novel.pixiv.net`、`touch.pixiv.net`、`sketch.pixiv.net`、`i.pximg.net` 用干净 A 记录走普通 TLS，均在握手阶段被重置。
+- 官方关联站 `pixivision.net` 的普通 HTTPS 可达，但它只有编辑内容，不能替代小说 API，不是修复入口。
+- **`java.connect` 返回状态码 200 但 body 是 Java 异常堆栈**：本轮 `https://www.pixiv.net/novel/` 返回 200、1548 字节、耗时约 15.3s，正文是 `SocketTimeoutException`。任何可达性判断必须同时检查业务正文/JSON `error` 字段，不能以 200 判定成功。
+- 工作区标准证书校验的 `aioquic` HTTP/3 客户端直连官方 A 地址成功：`www.pixiv.net`、`app-api.pixiv.net` 均可达；`app-api` 无 OAuth 返回 HTTP 400 业务错误，但网络已通。
+- Android 10（API 29）无 API 37 的 `SSLSockets.setEchConfigList`；当前两版 Cronet 也没有向书源暴露保留域名 + 指定解析 + 首次即 QUIC 的入口。
+
+### 26.2 官方网页公开 Ajax 实测（《教程》改用此组，不再依赖 app-api OAuth）
+
+- 搜索：`GET https://www.pixiv.net/ajax/search/novels/{encodeURIComponent(关键词)}?p={page}&mode=safe`
+  - `body.novel.data` 作品数组，`body.novel.total`、`body.novel.lastPage` 分页；`星空` 第 1/2 页各 30 条。
+- 数字 ID：`GET /ajax/novel/{id}`。
+  - `body.content` 正文；`body.textEmbeddedImages` 为对象，键是图片 ID，内有 `urls.original` / `urls.1200x1200` 等。
+- 系列详情：`GET /ajax/novel/series/{sid}`，封面在 `body.cover.urls`（不是 `cover.url`）。
+- 系列目录：`GET /ajax/novel/series/{sid}/content_titles`，`body` 为 `{id,title,available}` 数组；系列 `16819295` 返回 56 章，首尾章均可读。过滤 `available===false`。
+- **作者作品**：
+  1. `GET /ajax/user/{uid}/profile/all` 取 `body.novels` 的键（作品 ID，按数字降序）；
+  2. `GET /ajax/user/{uid}/profile/novels?is_first_page=0&lang=zh&ids[]=...` 取批量元数据。
+  - **坑：`is_first_page=1` 实测返回 HTTP 400「不正なリクエスト」，必须用 `is_first_page=0`。**
+- **榜单**：`GET /ajax/ranking/novel?mode={mode}&content=novel&p={page}`（不是 `/ajax/novel/ranking`）。`body.display_a.rank_a` 多为数组，但 **`female` 模式的 `rank_a` 实测是以 `"0","1"...` 为键的对象**，规则必须兼容数组/对象两种形态。
+- 作者/榜单返回字段与搜索字段命名不完全一致：榜单用 `user_name`、`create_date`、`series_id`、`tag_a`、`character_count`；搜索/作者批量用 `userName`、`createDate`、`seriesId`、`tags`、`textCount`。统一归一化后再交给详情规则。
+- 原正文标记：`[newpage]`、`[uploadedimage:数字]`、`[jumpuri:...]`、`[pixivimage:...]`；公开网页详情中实测见 `[uploadedimage]` 对应 `textEmbeddedImages`，`isLoginOnly` 为受限判断。
+- 网页搜索只覆盖标题/标签，**没有 App API 的正文关键词检索**；`正文@` 只能降级并提示。游客公开接口也没有关注动态、收藏、追更等私有列表。
+
+### 26.3 官方图床 `i.pximg.net` 的额外边界
+
+- 对公开的四个官方解析地址（`210.140.139.130/132/135/136`）走 HTTP/3 全部 `Idle timeout`，没有 H3 响应。
+- 带官方 SNI 的普通 HTTPS 仍被重置。
+- 不带 SNI 的 TLS 到 IP 可以拿到图片，但证书 SAN 只有 `pximg.net`、`*.pximg.net`，**没有 IP SAN**；不能用标准主机名校验验证 IP URL。不要为了图床关闭证书校验。故文本直连与图片直连必须分开判断，不能把文本修通当成整源完成。
+
+### 26.4 为什么纯书源仍然做不到，以及可审查的客户端补丁
+
+两版上游实际限制（本轮重新核对最新源码）：
+
+- LT：`AnalyzeUrl.getClient()` 在带 `dnsIp` 等 URL 选项时移除 `Cronet.interceptor`；共享 `CronetHelper.options` 的 `HostResolverRules` 仍被注释；`customHost()` 走 `AppConfig.hostMap` 时把 URL 主机名替换成 IP，丢失 SNI/证书主机名。
+- E：`customHost()` 会把 URL 中 hostname 直接替换为 IP；`AppConfig.hostMap` 生成的 Cronet 规则同样未启用；并且 E 的 `CronetHelper` 主动调用 `disableCertificateVerify()` 全局关闭校验，不可用于安全直连。
+- 书源脚本不能创建新的 Android Context/CronetEngine 来注入解析规则；直接访问 App 内部实现也不应作为书源方案。
+
+可上游化修补的最小方向（本轮交付未编译、未真机验证）：
+
+1. 将已有 `AppConfig.hostMap` 转成 Cronet 实验项 `HostResolverRules`：`{"HostResolverRules":{"host_resolver_rules":"MAP www.pixiv.net 104.18.42.239"}}`。
+2. 对映射主机每次 443 端口调用 `addQuicHint(host,443,443)`，让 Cronet 首个请求就尝试 QUIC，无需等待不可达的 TCP/TLS 或 Alt-Svc 缓存。
+3. `newUrlRequestBuilder(url,...)` 保留完整原 URL，禁止把域名改成 IP；SNI、`:authority`、证书主机名校验均保持官方域名。
+4. E 版移除 `disableCertificateVerify()`；Cronet 引擎是懒初始化单例，修改自定义 Hosts 后需强停重启 App。
+5. 此补丁只恢复文本 API 的 H3 通道；`i.pximg.net` 不适合加入该映射，图床仍需别的证书可验证方案。
+
+### 26.5 交付与未完成项
+
+- 候选书源按官方网页接口重写，保留原主键兼容书架，改用 `www.pixiv.net/ajax/*`；移除了反代池、登录/收藏/追更/OAuth 依赖。规则已在本地用真实响应验证搜索 30、榜单 50、作者列表、56 章目录、单篇/系列正文；**尚未在 App 内验证，未保存到手机或覆盖原源**。
+- 图床未解决；客户端补丁未构建/安装；因此不能宣告「免代理直连修复完成」。只有补丁编译安装后真机通过搜索→详情→目录→正文，才能把候选转为正式书源并同步两端 LAN。
