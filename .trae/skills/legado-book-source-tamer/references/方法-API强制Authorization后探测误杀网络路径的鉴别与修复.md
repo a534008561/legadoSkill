@@ -86,3 +86,33 @@ let pu = 'https://app-api.pixiv.net/v1/novel/ranking?filter=for_android&mode=day
 - [[方法-云反代破封锁-Netlify实战]]：Netlify 反代部署、pxrelay 配置
 - [[legado-rule-mechanism-gotchas]]：gethd 探测与真实请求的分离原则
 - 成品：examples/pixiv小说_v5_直连修复.json（v5.3 完全回退 v4e 图片通道）
+
+
+## ★ 2026-12-30 追加：VPN 直连 + 清空代理场景（v6.1）与同族三源同修
+
+**症状**：手机开 VPN、登录界面「代理地址」清空后，搜索报 `$['novels']` 无结果；日志 `px登录失败：TypeError: 无法读取 null 的属性 "1"`。
+
+**根因链**：
+1. 无代理 → 走官方 API；access_token 约 1h 过期，靠 refresh_token 续期。
+2. 旧 `login()` 无代理时先走 `pxOauth`（东京旧节点直连），该节点现返回 **403 HTML**；因为没抛异常，不会回退常规 `java.post`。
+3. 403 响应没有 access_token → `rr.match(...)[1]` 为 null → TypeError → 登录失败 → 继续用过期 token → `invalid_grant` → 无 `novels`。
+4. 实测：VPN 下 `java.post('https://oauth.secure.pixiv.net/auth/token', body, headers)` 刷新正常（200，返回新 access_token）。
+
+**修复（v6.1）**：
+- 无代理时**优先直连官方 oauth**（VPN/系统代理可用），失败再回退 `pxOauth`；响应必须含 `access_token` 才接受。
+- 代理路径保持不变：`https://{代理域}/oauth.secure.pixiv.net/auth/token`。
+
+**LegadoTeam 同族三源同修**（同一轮排查）：
+
+| 书源 | 问题 | 修复 |
+|---|---|---|
+| 🌈pixiv小说🙈（免梯，自动翻译外文） | ①探测误杀（旧 `code==200 && body含illusts` 判据）②登录回退顺序 | 探测改「任意 HTTP 响应即可达」；oauth 直连优先 |
+| 🐱Pixiv小喵 | ①同上探测误杀 ②login 只走代理+pxOauth，无直连；403 后直接 match 抛 TypeError | 探测同上；login 增加直连 java.post + access_token 校验 + 明确失败提示 |
+| 🌈pixiv小说（免梯小说漫画） | login 优先 pxOauth 403；且登录信息为空（无 token） | oauth 直连优先；补填主源同款 refresh_token |
+
+三源原本无 token，已补入用户主源同一 refresh_token（同一 pixiv 账号）；之后 search 30 本 → 目录 352 章 → 正文全链路通过，`check_source` 3/3。
+
+**可复用铁律**：
+- 「非异常的成功响应」也可能是失败（403 反代页/HTML）。只要后续要正则提取 token，就必须显式校验字段存在，别靠 try/catch 兜底。
+- 无代理/VPN 场景下，官方 oauth 直连优先；历史「IP 直连免 VPN」通道失效后只能作兜底。
+- 同账号多份书源可共用同一个 refresh_token（pixiv 不顶号），换源后不必重新获取 token。
