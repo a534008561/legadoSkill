@@ -298,3 +298,13 @@ function stripCk(url, KEY) {
   `searchUrl` 用整条 `@js:`（返回 `'/search/,'+JSON.stringify({...})`）在 LT 实测可用（对照第 6 条避坑清单的版本差异，以实机为准）。
 - `result.body` 双通道取值（`typeof body==='function'?body.call(result):body`）在 LT 均正常。
 - 详见 [[方法-手机小说网ss_wap_bqg镜像域AJAX正文与搜索Cookie节流]]。
+
+
+---
+
+## 附三：261230 半夏小说 —— enabledCookieJar=false 并不会“停止带Cookie”，removeCookie 会连 WAF 票一起清
+
+- 读源码 `AnalyzeUrl.setCookie()`：无论 `enabledCookieJar` 真假，都会先 `CookieStore.getCookie(domain)` 并 `mergeCookies` 写进 `headerMap["Cookie"]`；`enabledCookieJar` 只控制 `CookieJar` 头开关。**所以关掉 CookieJar 并不能绕过 `ss_search_delay` 这类 Cookie 标记**（实测请求日志仍有 `Cookie: [redacted]`，搜索仍返回 alert 页）。
+- `cookie.removeCookie(url)` 是删整域（含 WebView Cookie 层）。在 AEGIS 站点上会连过盾票一起清掉，导致下次请求重新 403 挑战；**有 WAF 票的站不要用整域 removeCookie**。
+- 只删频控键仍用 `cookie.getCookie(url)` → split(';') 过滤 → `cookie.setCookie(url, keep.join('; '))`；在 `searchUrl` 的 `<js>` 里 `cookie` 绑定可用（即使 `eval_js` 里 `typeof cookie==='undefined'`，规则上下文有）。实测 Team/E 连续两次搜索均 30 条、无 alert。
+- 顺序建议：`searchUrl` 先清标记键 → 返回编码后的搜索 URL；过盾票在首次 WebView 过盾后由 WebView 回写 CookieStore，后续搜索无需再清整域。

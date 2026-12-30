@@ -193,3 +193,44 @@ LT(MCP) 与 E(LAN WS 1126 `/bookSourceDebug`) 均需验证：
   实测 rank/allvisit 与 full/xuanhuan 入口 99 本 → 详情 → 目录 → 正文全绿。
   详见技能库《方法-登录UI-V2动态渲染与useweb新特性总览.md》§3.7、
   《方法-APP接口聚合书源拆解.md》§6.2、《方法-前端PoW读门SHA256挑战书源破解.md》§五。
+
+
+## 11 【261230 补】半夏小说 www.banxia.tw：随机算法多形态与严格脚本特征选函数
+
+同一本书的不同章、不同目录页会随机切换加密算法，实测至少出现 5 种，**硬编码任何一套都会在下一章翻车**：
+
+| 形态 | 特征 | 备注 |
+|---|---|---|
+| XOR 链 | `key[i%len] ^ ((i*mul + state)&255)`，`state=原字节` | 初始 state/mul/节数随机 |
+| RC4 | 256 字节 KSA + PRGA | `atob` 标准 base64 |
+| 自定义 base64 + 反转 + 常数 XOR | 64 字符字母表换序、输出按 `len-1-i` 反转 | 可完全没有 `atob` |
+| base64 串反转 + nibble swap + XOR | `atob(s.split('').reverse().join(''))`、`((b>>>4)|(b<<4))&255` | 反转在函数内部 |
+| LCG PRNG 异或 | `state=state*1103515245+5953`，`((c ^ ((state>>>16)&255))-125+256)&255` | 有 `Math.imul` |
+
+### 11.1 通用提取（关键修正）
+
+- **选脚本不能只看 `atob`**：正文脚本用 `JSON.parse` + `Uint8Array` + `join('')` 选；目录脚本用 `split('\n')` + `join('')` 选。自定义 base64 / LCG 变体根本没有 `atob`。
+- **函数不能写死变量名**：`var FUNC = function(P){...}` 里的 FUNC 名、`atob` 前的数组名、state/mul 变量名每页都随机。用花括号配对扫描 `var\s+(\w+)\s*=\s*function\s*\([^)]*\)\s*\{`，截出最长的函数源码再 `eval`。
+- **`atob` 注入**：Legado Rhino 无 `atob`，且站点调用名就是 `atob`。把函数源码里的 `\batob\s*\(` 替换成内部 `_atob(` 再 eval 最稳（`_atob` 用 `java.base64DecodeToByteArray` 转 latin1 串）；也可同名定义 `atob`。
+- **`Uint8Array` 存在**：Legado Rhino 已有 `Uint8Array`，不需要 stub；但 **`TextDecoder` 不存在**，函数返回 `Uint8Array`/字符串后要自己手写 UTF-8 解码（按 1~4 字节码点还原）。
+- 函数可能返回字符串（charCode 序列）或 `Uint8Array`，两种都要兼容。
+- 目录的 `data-*` 前缀属性**可能很短**（第 4 页 `<dl>` 属性只有 76 字符，其余 base64 在脚本数组里）。匹配 `<dl[^>]*data-[a-z0-9]+="[^"]+"` **不要加 `{100,}` 长度门槛**；否则第 4 页解析为空，目录总数 317 会少最后 17 章变成 300。
+- 目录 7 行明文：`[0]=1`、`[1]=章节前缀`、`[2]=章节后缀 .html`、`[3]=base36 差值逗号列表`、`[4]=第1页 URL`、`[5]=翻页前缀`、`[6]=翻页后缀`。下一页 URL = `lines[5] + page + lines[6]`；总页数从页面 `<select>` 的 `<option>` 数量取，不写死上限。
+- 章节名要从 `<dl ...>` 内层提取 `href="javascript:"` 的 `<a>` 文本；先按 `<dl>` 截内层，避免整页导航的 `<a>` 污染。
+- 正文 JSON `{c,o,p,n}`：`n` 末章会出现 `/book/{id}/`（详情页），不是章节。`nextContentUrl` 只在 `n` 匹配 `/read/\d+/\d+\.html` 时返回；无下一章要返回 **`null`**，返回空串时 Legado 会退化成当前页 URL（调试看到“下一页=当前章”）。
+- 本方案全程 native 请求 + 本地解密，不需要 WebView；正文页若走 WebView 会被站点 `navigator.webdriver` 检测删除占位节点（见 AEGIS 篇）。
+
+### 11.2 最小结构
+
+```js
+// chapterList / content 内共用：按脚本特征取脚本 -> 取容器 id/属性 -> 提取解密函数 -> eval 调用
+var sm = scripts.filter(function(s){
+  return mode==='json' ? (s.indexOf('JSON.parse')>=0 && s.indexOf('Uint8Array')>=0 && s.indexOf('join(')>=0)
+                       : (s.indexOf("split('\\n')")>=0 && s.indexOf('join(')>=0);
+})[0];
+var b64 = attrPrefix + eval("["+arrayExpr+"]").join('');
+eval(fnSrc.replace(/\batob\s*\(/g,'_atob(') + ';');
+var res = eval(fnName + '(' + JSON.stringify(b64) + ')'); // 字符串或 Uint8Array
+```
+
+实测 317 章目录 4 页全解、首章/中章/末章 3 种算法正文全解，Team/E 双端搜索→详情→目录→正文通过。

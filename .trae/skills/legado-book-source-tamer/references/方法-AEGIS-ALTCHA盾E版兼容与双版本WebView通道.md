@@ -111,3 +111,47 @@ E 版 LAN WS（HTTP 端口 + 1，如 1125 → 1126）的 `/bookSourceDebug` 在�
 ## 7 关联（续）
 
 - [[方法-静态JSON索引站书源与ALTCHA的WebCrypto求解及网盘限速边界]]（静态索引站架构 + WebCrypto 求解器 + 网盘限速边界）
+
+
+## 8 【261230 补】半夏小说二次体检：UA/JA4 对齐 + 自写 Worker 并行解 ALTCHA
+
+### 8.1 根因更新：E 版过盾失败不一定是盾的问题，先看 UA/JA4 是否对齐
+
+同一台设备上 Team 原生请求可用、E 原生请求 403 `<title>Verification</title>` + `altcha-widget`。
+把源 `header` 从 Windows Chrome UA 换成 **Android Chrome UA** 后，E 版后台 WebView 的挑战页/首页均能 4 秒内加载；
+此前用 Windows UA 时 WebView 连首页/搜索都超 60 秒（`webViewGetSource` 内部固定 `withTimeout(60000)`），
+且挑战页 `data.ja4` 与 UA 不一致更容易被判 deny。
+结论：**给 Android WebView 过盾时，书源 header 的 UA 用 Android Chrome**；Team 原生也会随之进 403 挑战页，
+但同一套 `loginCheckJs` WebView 通道在 Team/E 都生效，且过盾后的 Cookie 会让后续 native 请求（详情/目录/正文）0.1~1 秒直通。
+`enabledCookieJar` 必须为 true，WebView 的 `onPageFinished → CookieManager.getCookie → CookieStore.setCookie` 才会把过盾票回写。
+
+### 8.2 站点内置 altcha widget 单线程可能超 60 秒 → 自写 Worker 并行求解
+
+挑战页里 `<altcha-widget challenge='{...}'>` 的 `parameters` 为：
+`PBKDF2/SHA-256, cost=1000, keyLength=32, nonce(hex), salt(hex), keyPrefix(hex)`，另有 `signature` 与 `data.rule_uuid`。
+`keyPrefix` 32 hex **不是不可解**（实测样本 counter=152；服务端把低 counter 的派生密钥前缀当答案）。
+内置 widget 是单线程扫 counter，遇到 counter 较大时容易超过 60 秒上限。
+
+可靠配方（实测首次过盾 68s → 2.8s）：
+1. `loginCheckJs` 里拿到 403 响应 body，正则取 `challenge='([^']+)'` 与 `rule_uuid=([0-9a-f-]+)`；
+2. 构造一个自定义 HTML：把挑战 JSON/目标 URL 注入脚本，使用 `new Worker(URL.createObjectURL(new Blob([workerSrc])))` 开 4~8 个 worker；
+   每个 worker 用 `crypto.subtle.importKey('raw', nonce||uint32BE(counter))` + `deriveBits({name:'PBKDF2',salt:hex(salt),iterations:cost,hash:'SHA-256'}, keyLength*8)` 扫 `counter = start, start+K, ...`；
+   命中 `derivedKey` 前缀后 `postMessage({counter,derivedKey})`；
+3. 主线程 `fetch('/aegis_altcha_verify?rule_uuid='+RULE,{method:'POST',body:JSON.stringify({altcha: payload})})`，
+   `payload = btoa(unescape(encodeURIComponent(JSON.stringify({challenge:{parameters,signature},solution:{counter,derivedKey,time}}))))`；
+4. 成功后 `location.href=TARGET`；调用 `java.webViewGetSource(html, url, 'document.documentElement.outerHTML', '', false, 1500)`，等到目标页返回；
+5. `webViewGetSource` 失败/超时就降级返回原 `result`（绝不 throw，E 版会二次调用 loginCheckJs）。
+> 非 Worker 的 24 路 `Promise` 并发实测**不提速**（仍是单线程 ~0.8ms/候选，68s 才解完）；必须真 Worker。
+
+### 8.3 过盾票与搜索 Cookie 并存
+
+- 过盾后 WebView 会把 Cookie 写入 CookieStore；后续 native 请求即使仍是 Android UA 也 200，不用再起 WebView。
+- **不要在 searchUrl 里 `cookie.removeCookie('https://www.banxia.tw')`**：`removeCookie` 会连 WebView 层一起清掉，过盾票丢失→下次搜索重新过盾（E 版可能再等 60s+）。
+- 该站搜索限频是 Cookie 标记 `ss_search_delay`（见 Cookie 篇）；用 `cookie.getCookie(url)` 读出→按 `;` 拆→剔除此键→`cookie.setCookie(url, keep.join('; '))` 回写即可，既清搜索标记又保留过盾票。
+- `enabledCookieJar:false` **不能**阻止已存在 CookieStore 被自动合并进请求头（`AnalyzeUrl.setCookie()` 总是 `CookieStore.getCookie(domain)` 并 merge），别用它绕频控。
+
+### 8.4 双端实测
+
+- Team：`check_source` 1/1；搜索 30 条→详情→目录 82→正文全链路；目录 317 章/4 页完整。
+- E 版 WS 1126：首次提问 2.8s、后续 0.4s 搜索；详情→目录→正文全链路通过；本地自写 Worker 解 PBKDF2 挑战有效。
+- 全站无登录/无发布页；WebView 只用于 403 挑战页，正文仍由 native 请求 + 页面自带解密函数本地解码，避免 WebView 自动化检测删正文。
