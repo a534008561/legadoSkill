@@ -1,0 +1,59 @@
+{
+ "bookSourceComment": "速读谷 www.sudugu.cc（杰奇 CMS 静态站，UTF-8，无需登录；未发现官方网址发布页或官方备用线路，故不写发布页/登录UI）。\n搜索：站内表单 POST /modules/article/search.php（searchkey+action=login&searchtype=articlename），只支持完整书名、不支持模糊搜索；命中单本时站点返回/跳转详情页。searchUrl 内置 3 秒本地搜索间隔（不主动探测站点限频），源级并发 2/1000。\n发现：最新更新、阅读排行、完结小说、16 个分类（/fenlei/1~16/）均按站内真实路径与分页。\n详情/目录：.item/.des；目录每页 1000 章，#pages a.gr 翻页，末页 href=\"#\" 已过滤。\n正文：div.con（@html 保留 <br> 分段）；章内分页 .html/_2.html...，nextContentUrl 只取“下一页”文案链接，末页“下一章”不误拼。\nbookUrlPattern 仅匹配详情页 /数字/；固定桌面 Chrome 131 UA；已清除旧版禁用字段与不兼容选择器写法。",
+ "bookSourceGroup": "",
+ "bookSourceName": "速读谷",
+ "bookSourceType": 0,
+ "bookSourceUrl": "https://www.sudugu.cc",
+ "bookUrlPattern": "https?://(?:www\\.)?sudugu\\.cc/\\d+/?$",
+ "concurrentRate": "2/1000",
+ "customButton": false,
+ "customOrder": 0,
+ "enabled": true,
+ "enabledCookieJar": true,
+ "enabledExplore": true,
+ "eventListener": false,
+ "exploreUrl": "最新更新::/top/lastupdate/{{page}}.html\n阅读排行::/top.html\n完结小说::/quanben/{{page}}.html\n玄幻小说::/fenlei/1/{{page}}/\n仙侠小说::/fenlei/2/{{page}}/\n都市小说::/fenlei/3/{{page}}/\n历史小说::/fenlei/4/{{page}}/\n军事小说::/fenlei/5/{{page}}/\n科幻小说::/fenlei/6/{{page}}/\n言情小说::/fenlei/7/{{page}}/\n轻小说::/fenlei/8/{{page}}/\n诸天无限::/fenlei/9/{{page}}/\n游戏小说::/fenlei/10/{{page}}/\n奇幻小说::/fenlei/11/{{page}}/\n悬疑小说::/fenlei/12/{{page}}/\n体育小说::/fenlei/13/{{page}}/\n官场小说::/fenlei/14/{{page}}/\n武侠小说::/fenlei/15/{{page}}/\n现实小说::/fenlei/16/{{page}}/",
+ "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\", \"Accept-Language\": \"zh-CN,zh;q=0.9\", \"Accept\": \"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\"}",
+ "lastUpdateTime": 1798738888077,
+ "respondTime": 180000,
+ "ruleBookInfo": {
+  "name": ".itemtxt h1 a@text",
+  "author": ".itemtxt p a@text##^作者：\\s*##",
+  "kind": ".itemtxt p span + span@text",
+  "coverUrl": ".item img@src",
+  "intro": "h2.op + .des@text",
+  "lastChapter": "class.itemtxt@tag.ul.0@tag.li.0@tag.a.0@text"
+ },
+ "ruleContent": {
+  "content": ".con@html",
+  "nextContentUrl": "text.下一页@href"
+ },
+ "ruleExplore": {
+  "bookList": "div.item",
+  "name": "h3 a@text",
+  "author": ".itemtxt p a@text##^作者：\\s*##",
+  "kind": ".itemtxt p span + span@text",
+  "bookUrl": "h3 a@href",
+  "coverUrl": "img@src",
+  "lastChapter": "class.itemtxt@tag.ul.0@tag.li.0@tag.a.0@text"
+ },
+ "ruleSearch": {
+  "bookList": "#fengtui div.item, div.item",
+  "name": "h3 a, h1 a@text",
+  "author": ".itemtxt p a@text##^作者：\\s*##",
+  "bookUrl": "h3 a, h1 a@href##(#.*)$##",
+  "intro": "h2.op + .des@text, .intro@text",
+  "kind": ".itemtxt p span + span@text",
+  "coverUrl": ".item img@src",
+  "lastChapter": "class.itemtxt@tag.ul.0@tag.li.0@tag.a.0@text",
+  "checkKeyWord": "道诡异仙"
+ },
+ "ruleToc": {
+  "chapterList": "#list li a",
+  "chapterName": "text",
+  "chapterUrl": "href",
+  "nextTocUrl": "#pages a.gr[href^=\"http\"]@href"
+ },
+ "searchUrl": "@js:(function(){\nvar q=String(key||'').replace(/^\\s+|\\s+$/g,'');\nvar last=0;\ntry{last=parseInt(String(source.get('sdg_search_last')||'0'),10)||0;}catch(e){last=0;}\nvar wait=3000-(Date.now()-last);\nif(last>0&&wait>0&&wait<=3000){try{Packages.java.lang.Thread.sleep(wait);}catch(e){}}\ntry{source.put('sdg_search_last',String(Date.now()));}catch(e){}\nvar opt={method:'POST',body:'searchkey='+encodeURIComponent(q)+'&action=login&searchtype=articlename',headers:{'Content-Type':'application/x-www-form-urlencoded','Referer':'https://www.sudugu.cc/modules/article/search.php','Origin':'https://www.sudugu.cc'}};\nreturn 'https://www.sudugu.cc/modules/article/search.php,'+JSON.stringify(opt);\n})()",
+ "weight": 0
+}
