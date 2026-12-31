@@ -765,3 +765,18 @@ java.log('fh=' + fh + ' lh=' + (lh ? lh[1] : 'NONE'));
 - E WS 1126：发现页 32 条通过（E 无 Cookie → 详情「未登录」降级、搜索 0 条）。
 - 双端 LAN 1122/1125 保存，canonical JSON 回读 0 diff。
 
+
+### 15.5 261231 追加：登录界面「每日签到」按钮（站点插件 `sx_signin`）
+
+**插件事实（实测，LT eval_js）**
+- 签到页：`plugin.php?id=sx_signin:index`（手机模板插件页；首页顶部还有 `div#signin-mbar`「今日未签到 / 连续 N 天 · 本月 x/y 天 / 去签到」）
+- 页面内嵌 `window.SIGNIN = {"ajax":"…/plugin.php?id=sx_signin:ajax","formhash":"…","signed":0|1,"makeup":1,"creditTitle":"金钱","today":20270101,"captcha":1,"captchaUrl":"…/plugin.php?id=sx_signin:captcha","makeupCost":10,"makeupUsed":0,"makeupLimit":3,…}`
+- 状态锚点：`#signin-status-text`（今日已签到 / 今日未签到）、`#signin-streak`（连续天数）、`#signin-total`（累计天数）、`#signin-today-count`（今日签到人数）
+- **签到接口**：POST `plugin.php?id=sx_signin:ajax`，body `op=signin&formhash=<formhash>&seccode=<4 位验证码>` → JSON：`code:0` 成功（`data` 带 streak/total/credit）、`code:2` 今日已签到、`code:11` 验证码错误（msg「验证码错误，请重新输入」）。**验证码必填**（`<input id="signin-seccode" maxlength="4">`），所以纯规则一键签到走不通
+- **补签**：`op=makeup&formhash=<formhash>&ymd=YYYYMMDD`，10 金钱/次、每月最多 3 次（`SIGNIN.makeupCost / makeupLimit / makeupUsed`）
+
+**书源实现（jsLib，55→60 个 SXS_ 函数）**
+- `SXS_signInfo(java, src)`：拉签到页 → 优先 `JSON.parse(window.SIGNIN)` 取 `signed / formhash / captcha`，再用 `#signin-status-text` 兜底判已签（**不要对整页 `indexOf('今日已签到')`**，页面其它区块可能出现同样文字）；取 `#signin-streak / #signin-total`；成功后把 `{d:YYYYMMDD, s:0|1, streak, total}` 写进书源变量 `sign`
+- `SXS_pSign(java)`：先查状态 → 已签到只 toast「今日已签到（连续 N 天，累计 M 天）」；未签到且 `captcha=0` 时直接 POST ajax 签到（站点将来关验证码时可用）；否则 `java.startBrowserAwait(签到页, '每日签到')` 走内置浏览器人工输验证码点「签到」，返回后复查并 toast「签到成功（连续 N 天…）」/「仍未签到」
+- 面板行：「每日签到（需验证码）」放「退出登录」后（半宽，与「自动购买」成对）；状态写变量后按钮文字按当天变「今日已签到（连续 N 天）」（`SXS_today()` 判日期）
+- 验证：node mock 单测 4 分支（已签到只提示不开浏览器 / 未签开浏览器后复查成功 / 未签复查仍未签 / 未登录页）全过；LT 真机 `SXS_signInfo` 实测 `{ok:true,signed:0,captcha:1,status:"今日未签到",streak:"1",total:"26"}`；POST 错验证码实测返回 `{"code":11,"msg":"验证码错误，请重新输入"}`（无误伤）；双端 LAN 1122/1125 保存回读一致
