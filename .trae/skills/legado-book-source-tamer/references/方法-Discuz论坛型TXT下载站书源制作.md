@@ -686,3 +686,78 @@ java.log('fh=' + fh + ' lh=' + (lh ? lh[1] : 'NONE'));
 
 - LT：`debug_source` 关键词「斗破」→ 20 条；详情（已购）intro 含【附件 1 个】/大小/下载次数/售价/状态：已购买，`downloadUrls` 直链 + `,{"type":"txt"}`；详情（未购 tid=486392）intro 含「状态：未购买」+ 购买按钮，`downloadUrls` = 购买页 URL；`eval_js` 走已购附件购买链路返回「该附件已购买，无需重复购买」（零花费）；`SXS_search(java,source,'斗破',2,cache)` 翻页 URL 正确、page1/page2 各 20 条首条不同；`check_source` 1/1。
 - E：WS 1126 详情（已购/未购）、发现 17 条、搜索 20 条全通过；未登录时全部规则优雅降级（intro=「未登录：请先在书源「登录界面」登录」、列表 0 条、无 JS 报错）。
+
+---
+
+## 16. 案例：老王论坛（laowang96gikg.com，261231）—— Discuz X3.4 PC 模板 + tncode 滑块登录 + 自定义搜索
+
+> 成品：`examples/老王论坛_laowang96gikg.com.json`（bookSourceType=3 文件源，~50KB，jsLib 前缀 `LW_`，分组「写源」）
+> 双端：LT 1122 / E 1125 保存回读 0 diff；LT check_source 1/1、LT `debug_source`（搜索/发现/详情/购买/签到状态/线路测速）全通；E WS 1126 发现页 32 条通过（E 未登录：搜索 0 条、详情优雅降级「未登录」）
+
+### 16.1 站点档案（和 §15 尚香书苑的主要差异）
+
+| 项 | 老王论坛 | 尚香书苑（§15） |
+|---|---|---|
+| 程序/模板 | Discuz! X3.4 **PC 模板**（`template/laowang`，style_26；**没有手机模板**，`?mobile=2` 也回 PC/登录页） | Discuz X3.4 手机模板 |
+| 入口 | `laowangp7lqc5.com` 是**纯 JS 跳转页**：`<script>window.location.href="https://laowang96gikg.com/"</script>`（67 字节，无标题） | 直达 |
+| 根路径 `/`、`/index.php` | **年龄门页**（`老王論壇` 中文警告 + `is_agree=1` cookie 的 `agree()`）；**没有 discuz_uid** → 登录状态检查必须用 `forum.php`（或 `index.php?…` 以外的任意论坛页） | index.php 正常 |
+| 永久地址 | `laowang.vip`（大陆需翻墙；沙盒 TCP 直连超时）；地址发布邮箱 `laowang@laowang.vip`（发任意邮件自动回最新域名）；地址发布贴 `/thread-2163-1-1.html`（需登录），**游客可读文本版 `/archiver/?tid-2163.html`** → 可在“一键获取网址路线”里兜底解析 | 发布页 sxsy.pw（HTML 内 CONFIG） |
+| 站点功能区 | 小说区：`48 文本小说下载`（16 主题分类）、`511 原创连载区`（12）、`512 目录索引区`（无附件，不收）、`1057 AI小说下载`（11）；§16 只收 48/511/1057 三个文本版块 | 6 个小说版块 |
+| 搜索 | **自定义系统 `/search/s.php`**（不是 search.php）：GET `q=&f=subject&fid=48`（`f` 可选 author/subject/_all），**翻页 `&p=2`**（不是 page），登录后才能搜（未登录页面显示「错误：请先登录后再使用搜索功能」）；结果 `.result-item` | Discuz 原生 search.php + formhash + searchid |
+| 详情页 | `h1.ts > span#thread_subject`（纯标题）；`h1.ts a@text` 是 `[分类]`；首帖 `<td class="t_f" id="postmessage_{pid}">`；分类信息表 `div.typeoption`（来源/资源大小/更新状态/章节范围/文章作者/解压密码） | `.view_tit` 等 |
+| 附件 | `<div class="pattl"><ignore_js_op><dl class="tattl">`… `<p class="attnm"><a href>`；**未购 = `action=attachpay&aid=&tid=`**，已购/免费 = `mod=attachment&aid=<base64签名>`（带 1 小时左右时效 token）；售价 `售价: <strong>2 软妹币</strong>` | `ul.post_attlist` |
+| 签到 | `/sign.php` → `plugin.php?id=k_misign:sign`（**k_misign** 插件，不是 zqlj_sign）；已签到状态特征：**`operation=qiandao` 链接消失 + 出现 `class="btnvisted"`** | zqlj_sign |
+| 人机验证 | **tncode v2（滑块拼图）+ dz_fp 指纹**：登录、签到、搜索(?)/评论等敏感动作都会回「验证页面」 | 登录图形码 |
+
+### 16.2 ★ 本站最硬的一个坑：tncode v2 滑块验证（登录/签到都绕不过）
+
+**现象**：`POST member.php?mod=logging&action=login&loginsubmit=yes&loginhash=XX` 不带验证凭证 → 跳转页 `请先点击验证`（`id="messagetext" class="alert_error"`）。登录表单里有一个隐藏域 `name="clicaptcha-submit-info"`，**由 tncode 成功后写入**。
+
+**机制（读 `/captcha/tn_code.js` 得到，可完全脚本化）**：
+
+1. 验证页里 `div.tncode` 触发 `tncode.init()`，读图 `GET /captcha/tncode.php?t=<rand>`。
+2. 返回的是一张 **240×450 WebP**（`RIFF....WEBP`，尺寸 240×(150×3)）：
+   - y 0~149 **带缺口/描边的拼图背景**（里面还画了一个**干扰描边**）；
+   - y 150~299 **拼图块 sprite**（50 宽，块体可超 50×150，非黑像素即块体）；
+   - y 300~449 **干净背景**。
+   - 正确落点 = 用 sprite 的非黑像素块在「干净背景」上做 SAD 模板匹配，取最小值的 x（`mark_offset`）。1440 内实测误差 0，`tn_r` 与之一致即可（服务端容差足够）。
+3. `check.php` 的 POST 体由 `generateSecurePayload(trackData, markOffset)` 生成（**直接抄 tn_code.js 里该函数**，用 node 跑即可）：
+   - `trackData`: `[{x,y,t},…]`（mousedown 起点 t=0，随后每次 move 记录 clientX/clientY/毫秒），**要求 `last.x - first.x == offset`**；
+   - `trackStr = JSON.stringify(trackInfo)`（points/totalTime/totalDist/avgSpeed/maxSpeed/minSpeed/speedVar/dirChanges/finalX）
+   - `track = base64(XOR(trackStr, hmacSecret='GWDiugh398huiw0ioOYGd0934hew'))`
+   - `sign = FNV-1a(trackStr + ts + offset.toFixed(2) + secret)`
+   - POST `tn_r=…&track=…&ts=…&sign=…` → 200 文本 `<32位hex>_ok`（失败会回 `error_invalid_sign` / `error_track` / `error`）。
+   - ★ 用 node 一行的 `console.log` 输出会污染 payload（第一版就是 `check resp: error_invalid_sign`，因为把「加密计算」这行日志也当 body 发了），输出前把 console.log 置空。
+4. 拿到 `*_ok` 后把它填进 **`clicaptcha-submit-info`**（登录表单）→ 再 POST 登录即成功。
+
+**验证页通用流程（签到也一样）**：
+- 调签到链接 `plugin.php?id=k_misign:sign&operation=qiandao&formhash=xx&format=empty` → 返回 `<title>验证页面</title>`，里面有
+  `<form method="POST" id="v2_captcha_form" action="<同一 URL>">` + `input#clicaptcha-submit-info` + `input#browser_fp(hidden, value=no_js)`；
+- 同一会话里 `tncode.php` → 求 offset → `check.php` → 得 token → POST 该 form（`clicaptcha-submit-info=<token>&fingerprint=<fp>`）→ 成功回签到页。
+
+**书源里怎么用**：书源**不做滑块**（Rhino 下不现实）——「每日签到（含滑块验证）」按钮：先 `LW_signInfo` 看是否已签；未签才 GET 一次 `operation=qiandao` 链接，命中「验证页面/tn_code/滑块」→ `startBrowserAwait(plugin.php?id=k_misign:sign)` 让用户在内置浏览器里点签到+拖滑块，返回后 `LW_signInfo` 再判一次并 Toast。
+**登录**同理：登录面板只放「打开登录页（内置浏览器）」（登录表单带滑块，账号密码框无意义）。
+
+### 16.3 本站其它踩到的点
+
+1. **`isLoginPage` 不要用「页面含 `mod=logging`+`action=login`」当判据**：本站页头/页脚模板里带着这些链接，`attachpay` 的「您已购买过此附件…」跳转页因此被误判成未登录（`LW_clickBuy` 返回「未登录，无法购买」）。改成只有 `id="loginform"` 或 `id="messagetext"` 且文案含 尚未登录/请先登录/需要登录 才算。
+2. **列表页（发现/论坛）分类行**：`tbody[id^=normalthread_]`（`stickthread_` 置顶帖是公告，直接不收）；`a.xst` 标题（`href` 在排序/筛选页会是 `forum.php?mod=viewthread&tid=..&extra=..`，`bookUrlPattern` 必须两种都收）；分类 `em a@text`（可能是 `其他/无` 这种复合，截到第一个 `/` 前）；楼主 `i.z a@text`；最后回复时间 `span[title]@title`；`span.dean_view/dean_reply` 是查看/回复。
+3. **搜索页结果结构**：`.result-item.uid_hidden_{uid}`（可见）与 `.uid_show_{uid}.result-item`（黑名单占位，`display:none`、**无 h3**）成对出现 → `bookList` 用 `.result-item[class*=uid_hidden_]` 过滤掉占位块；`h3.result-title a` 文本带 `1. ` 序号前缀与 `<span class="result-relevance">[相关度：100%]</span>` 尾巴，名字要 `replace(/^\s*\d+\s*\.\s*/,'')` + 去 `[相关度…]`；`em` 是关键词高亮（取 text 无影响）；meta 文本「板块: xxx 作者: xxx 发表时间: yyyy-mm-dd」——用 `.result-meta@text` + 正则取。
+4. **文件类型/图片附件**：`原创连载区` 很多帖是**正文插图附件**（`<img id="aimg_123" class="zoom">` + tip 里「下载附件」，`href=...mod=attachment&aid=...&nothumb=yes`），如果不过滤会被当成 11 个「下载附件」书源项。解决：`parse(block)` 里遇到 `id="aimg_"` / `class="zoom"` 直接 return，名字是图片后缀（png/jpg/jpeg/gif/webp/bmp）也 return；且**兜底的 `<dl class="tattl">`/全页 anchor 回退只在页面没有 `<ignore_js_op>` 时跑**（否则图片帖会被回退分支救回来）。
+5. **下载直链**：`mod=attachment&aid=<base64>`（带时间戳签名，**每次打开详情页现取**）——`downloadUrls` 给 `<直链>,{"type":"txt"}`（zip 就 `zip`）；**未购 → `attachpay` 页面 URL 兜底**（不带 type，App 显示「文件不支持」）；无附件 → 返回书籍页 URL。
+6. **购买**：`attachpay` 页是 POST 表单（`formhash`/`referer`/`aid`/`paysubmit=true`），POST 后回「附件购买成功，开始下载…」，**购买后必须重抓帖子页**才拿到带 signed `aid` 的直链；**已购再点 attachpay → 「您已购买过此附件，无需重复购买…」跳转页（无 form，也无 `id="loginform"`）** → 判 `id="messagetext"` + 文案含「已购买」→ 返回 already。自动购买默认关，面板可切。
+7. **搜索节流**：本地 30 秒（不同关键词之间，可切 15/30/60/120），落空时 searchUrl 返回裸 `/search/s.php`（0 结果 + Toast「搜索间隔保护」）；`check_source` 刚搜完会占住这个窗口——紧接着用别的关键词 debug 会看到 0 条，**等 30s 再试**即可（不是规则坏）。
+8. **域名池**：`['laowang96gikg.com','laowangp7lqc5.com','laowang.vip']`；`LW_probe` 要处理「纯 JS 跳转页」——正文只有 `window.location.href="…"` 时 `ok` 仍置 true 并带 `jump`，`pUse` 时把 host 记成真实域名；`laowang.vip` 沙盒超时记 `-1`。「一键获取网址路线」先抓发布页输入框 URL，解析不到再去 `archiver/?tid-2163.html` 找 `laowang` 域名（能拿到 laowang.vip），再合并内置线路。
+9. **签到状态判据**：登录后签到页 `discuz_uid != 0`；未签=有 `id=k_misign:sign…operation=qiandao` 链接；已签=无该链接且页面含 `btnvisted`（`今日已签` 文案也可，但以 btnvisted 主判）。
+10. **签到成功后**（261231 实测）页面变 `btnvisted`，次日 `LW_signInfo` = `{ok:true,uid,fh,hasLink:false,signed:true}`。
+11. `index.php` 是年龄门 → `LW_pCheck` 的 `discuz_uid` 从 `forum.php` 取；昵称从 `home.php?mod=space&uid=<uid>` 的 `<title>xxx的个人资料…</title>` 或 `<h2 class="mt">\n名字</h2>`；软妹币 `<em>软妹币</em>8133`。
+12. UA 用 **桌面 Chrome UA**（PC 模板）；header 用静态 JSON（`UA + Accept-Language`），不把 `@js:` 放 header（`source_lint.py` G2 会判非法 JSON）。
+13. jsLib 里出现「带引号的正则字面量」会被 `source_lint.py` 的 G7 括号扫描误判成顶层 return（它不认正则）→ 正则里用 `\x22`/`\x27` 代替 `"`/`'`，`\/\/` 写成 `[\x2f][\x2f]`，即可过门禁。
+14. `LW_pLines` 里引用规则作用域 `result` 在 eval_js 里不存在 → `try{res=result}catch(e){}` 包一层，真机按钮里照常拿到登录面板输入值。
+
+### 16.4 验证记录（261231）
+
+- LT `debug_source`：搜索「诛仙」20 条（书名/作者/分类/简介/链接均正确）；发现 `fid=48&filter=author&orderby=dateline` 32 条→去重 30 条，第 2 页 + 按 typeid=599 第 2 页均 32 条；详情（未购 386461）intro / 附件信息 / 购买按钮 OK，downloadUrls=attachpay 兜底；详情（免费 3470400）直链 `…aid=…,{"type":"txt"}`；详情（已购 3474197）直链 + type；`LW_clickBuy` 实际喝道 1 次真购买（2 软妹币）→「购买成功，详情页已刷新」；已购再点 →「该附件已购买…」；`LW_signInfo` 未签/已签两态、`LW_pSign`、`LW_pPing`（96gikg 499ms / p7lqc5 1691ms(JS跳转) / laowang.vip -1）、`LW_pLines` 均通过；`check_source` 1/1。
+- E WS 1126：发现页 32 条通过（E 无 Cookie → 详情「未登录」降级、搜索 0 条）。
+- 双端 LAN 1122/1125 保存，canonical JSON 回读 0 diff。
+
