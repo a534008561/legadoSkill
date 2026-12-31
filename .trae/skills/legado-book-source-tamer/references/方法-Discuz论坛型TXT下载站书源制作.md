@@ -755,6 +755,8 @@ java.log('fh=' + fh + ' lh=' + (lh ? lh[1] : 'NONE'));
 13. jsLib 里出现「带引号的正则字面量」会被 `source_lint.py` 的 G7 括号扫描误判成顶层 return（它不认正则）→ 正则里用 `\x22`/`\x27` 代替 `"`/`'`，`\/\/` 写成 `[\x2f][\x2f]`，即可过门禁。
 14. `LW_pLines` 里引用规则作用域 `result` 在 eval_js 里不存在 → `try{res=result}catch(e){}` 包一层，真机按钮里照常拿到登录面板输入值。
 
+15. **内置浏览器登录返回：别按系统返回键，要点右上角 ✓**（261231 夜修）。Legado / Legado-E 的 `WebViewActivity` 按返回键走 `finish()` → `SourceVerificationHelp.checkResult()` 把结果置空 → 阻塞里的 `java.startBrowserAwait()` 抛 `NoStackTraceException("验证结果为空")`；旧代码 catch 后又调 `java.startBrowser` **重开登录页**，表现就是「登录完仍显示未登录 → 再点登录又要重新登录」死循环。修法：catch 只 Toast「浏览器已关闭，正在检查登录状态…」直接进 `LW_pCheck`，不再重开；首页 Toast 明确写「完成后点右上角 ✓ 返回（不要按返回键）」（✓ 走 `saveVerificationResult` 才会把结果回传）；`LW_pCheck(java, cookie)` 未登录时用 `cookie.getCookie(base)` 查 `_2132_auth=`，区分「没拿到 Cookie」与「有 Cookie 但登录态无效」两种提示。注意 `LW_act` IIFE 里 `var k=cookie` 是闭包变量，函数体内没有全局 `cookie`，按钮 action 必须写 `LW_act('return LW_pLogin(java,k);')` / `LW_act('return LW_pCheck(java,k);')`。
+
 ### 16.4 验证记录（261231）
 
 - LT `debug_source`：搜索「诛仙」20 条（书名/作者/分类/简介/链接均正确）；发现 `fid=48&filter=author&orderby=dateline` 32 条→去重 30 条，第 2 页 + 按 typeid=599 第 2 页均 32 条；详情（未购 386461）intro / 附件信息 / 购买按钮 OK，downloadUrls=attachpay 兜底；详情（免费 3470400）直链 `…aid=…,{"type":"txt"}`；详情（已购 3474197）直链 + type；`LW_clickBuy` 实际喝道 1 次真购买（2 软妹币）→「购买成功，详情页已刷新」；已购再点 →「该附件已购买…」；`LW_signInfo` 未签/已签两态、`LW_pSign`、`LW_pPing`（96gikg 499ms / p7lqc5 1691ms(JS跳转) / laowang.vip -1）、`LW_pLines` 均通过；`check_source` 1/1。
