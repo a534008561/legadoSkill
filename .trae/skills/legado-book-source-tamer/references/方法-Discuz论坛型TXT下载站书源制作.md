@@ -617,3 +617,72 @@ java.log('fh=' + fh + ' lh=' + (lh ? lh[1] : 'NONE'));
 6. **列表解析用 split，不用非贪婪正则**：嵌套 `<li>` 会让正则提前截断。
 7. **附件扣费是服务端 302**：书源只需给出 `mod=attachment&aid=` 的原始链接。
 8. **jsLib 作用域受限**：联网一律参数注入 `nx(java, url)`。
+
+---
+
+## 15. 案例：尚香书苑（sxsy31.com，261231）——全站登录 + 付费附件「购买」按钮 + 文件源兜底
+
+> 成品：type=3 文件源「尚香书苑」（bookSourceUrl `https://sxsy31.com`，约 50KB，jsLib 55 个 `SXS_*` 函数，分组「写源」）
+> 双端实测：LT 1122 / E 1125 保存回读 28 字段 ALL MATCH；LT `check_source` 1/1；LT `debug_source` 与 E WS 1126 的搜索（20 条）、发现（17 条）、详情（已购 + 未购）全通过；搜索翻页（searchid 复用 + `&page=2`）双端各 20 条且首条不同。
+
+### 15.1 站点档案
+
+| 项 | 值 |
+|---|---|
+| 永久地址 | `sxsy.org`（浏览器直接输入）；地址1 `sxsy.org`；地址2 `sxsy.pw`（**实为发布页**） |
+| 当前主域名 | `sxsy31.com`、`sxsy33.com`（内置线路池 `['sxsy31.com','sxsy33.com','sxsy.org']`，**排除发布页域名**） |
+| 发布页 | `https://sxsy.pw/`：HTML 内 `const CONFIG={siteName,logo,latestDomain:"sxsy31.com",websiteUrl:"https://sxsy31.com",telegramUrl,email:"dz@sxyx.org"}` → 「一键获取网址路线」就解析这段；TG `https://t.me/shangxiangshuyuan` |
+| 登录 | **全站需登录**：首页/版块/帖子/搜索/RSS 一律 302 到 `member.php?mod=logging&action=login`；注册走 `plugin.php?id=k_qareg:k_qareg`（答题 + 邮箱激活，无法自助注册） |
+| 验证码 | 登录页 Discuz seccode 图形码；字符集只有 `BCEFGHJKMPQRTVWXY2346789`（无 A/D/I/L/N/O/S/U/Z/0/1/5），比对时 `strtoupper`；单码 10 分钟有效、最多错 4 次；校验接口 `misc.php?mod=seccode&action=check&mobile=2&secverify=CODE&idhash=ID` 返回 succeed/invalid |
+| 版块 | 小说区 fid：刘备文 7 / 常规文 18 / AI小说区 24 / 原创区 14 / 轻小说 29 / 重口文 39（外链 41）；图片区 27/34/28（外链 21）、视频区 35（外链 42）/37、站务 11/12/13 |
+| 主题分类 | fid7 typeid：1 NTR被绿 / 2 NTL绿别人 / 3 纯爱 / 5 伦理 / 6 同人 / 7 二次元 / 8 异能 / 9 未知 / 32 男同 / 33 女同 / 34 短篇 / 51 加料 / 68 乱交；fid18：18 都市 / 19 玄幻 / 20 武侠 / 21 历史 / 22 科幻 / 23 灵异 / 24 同人 / 25 其他 / 26 仙侠 / 94 系统 / 95 穿越重生 / 96 游戏网游 / 97 娱乐 / 98 末世；fid24：35 NTR牛头人 / 36 NTL黄毛 / 37 纯爱 / 38 绿帽 / 39 伦理 / 40 同人 / 41 二次元 / 42 异能 / 44 男同 / 45 女同；fid29：63 短篇；fid39：71~83（与 fid7 同名） |
+| 排序参数 | `orderby=dateline&filter=lastpost`（最新发表）、`orderby=lastpost&filter=lastpost`（最新回复）、`orderby=views&filter=lastpost`（浏览量）、`filter=digest&digest=1`（精华，实测 fid7 返回 11 条） |
+| 列表（手机模板 `mobile=2`） | `div.threadlist > li.list`（置顶/公告是 `li.list_top`）；`.threadlist_top .muser .mmc` 发帖人、`.mtime` 时间、`.threadlist_tit` 标题、`.threadlist_mes` 摘要、`.threadlist_foot li.mr a[href*=forumdisplay]` 分类（带 `#` 前缀）、`a[href*=viewthread]` 详情链接（相对） |
+| 详情 | `.view_tit`（`<em>[分类]</em>` + 标题，标题要用 `@ownText`）、`.tag-required-vt-tags`、`.display.pi.pione .message`（首帖正文，附件列表 `ul.post_attlist` 有时在其内）、`.authi .mtit .z a`（楼主） |
+| 附件 | `ul.post_attlist li.b_t.p5`；已购/免费 = `<a href="forum.php?mod=attachment&aid=<base64签名>&mobile=2" id="aidNNN">`；未购 = `<a href="forum.php?mod=misc&action=attachpay&aid=NNN&tid=TID&mobile=2" class="dialog">`；名称在 `<span class="link f_b">`，另有 `售价: <strong class="xi1">N 金钱</strong>`、`N KB, 下载次数: N` |
+| 购买 | GET `forum.php?mod=misc&action=attachpay&aid=X&tid=Y&mobile=2`（弹窗含 `name="formhash"`、售价/购买后余额）→ POST `forum.php?mod=misc&action=attachpay&tid=Y&mobile=2`，body `formhash=FH&referer=<enc base>&aid=X&paysubmit=true&autodl=&buyall=&submit=购买附件` → `<div class="jump_c"><p>附件购买成功</p>`；**购买后必须重抓帖子页**才拿得到带签名的直链 |
+| 搜索 | POST `search.php?mod=forum&mobile=2`，body 需 `formhash`（先 GET 搜索表单页取，缓存 6h）+ `srchtxt` + `searchsubmit=yes`；`srchfid=7_18_24_14_29_39`（**下划线分隔**）可限定小说区（实测结果全在 fid 7/18/24）；302 到 `search.php?mod=forum&searchid=NNN&orderby=dateline&ascdesc=desc&searchsubmit=yes&mobile=2`，翻页 `&page=N`；缺 formhash 报「搜索页面已过期」；Discuz 源码有 `searchctrl` 洪水限制与 `maxspm`（**未探测具体值**）→ 本地节流 30 秒（不同关键词之间，可在面板切 15/30/60/120） |
+
+### 15.2 本次新坑（K16~K24）
+
+**K16 沙盒自写 HTTP 客户端必须逐条解析 Set-Cookie**
+自己用 socket+ssl 写带 cookie jar 的客户端时，若响应头里多个 `Set-Cookie` 只保留第一个，会丢掉 `server_session_*` 与 `u52q_2132_seccode`，表现是**验证码怎么填都报「验证码填写错误」**（其实码是对的，是会话没带上）。改成按 `\n` 逐条处理后一次登录成功。另：同一路径的验证码图片会被缓存，刷新后要确认拿到的是新图（`misc.php?mod=seccode&action=check` 可先校验再提交）。
+
+**K17 已购买附件的 attachpay 页没有 formhash**
+对**已购**附件 GET attachpay 页，返回的是「提示信息」跳转页（`div.jump_c` 文本「您已购买过此附件，无需重复购买，现在将开始附件下载」），**没有表单**。购买函数若只判 formhash 就会误报「未取到 formhash」。正确做法：取不到 formhash 时先判登录页，再抽 `div.jump_c` 文本，含「已购买」则返回 `already:true`，按钮回「该附件已购买，无需重复购买；请下拉刷新详情页后下载」。双端实测（aid 951884 / tid 486139）走该分支，**零花费**。
+
+**K18 文件源 `downloadUrls` 绝不能为空**
+`ruleBookInfo.downloadUrls` 为空 → `loadWebFile` 抛 `NoStackTraceException("下载链接为空")` → **详情页直接解析失败**；而且空串经 `getAbsoluteURL` 会变成书籍页 URL（bogus）。兜底方案：未购买 → 返回第一个附件的购买页 URL；无附件 → 返回书籍页 URL；两者都**不带 `type` 选项** → App 显示「文件不支持：<name>」（不会假装能下载）。
+
+**K19 附件直链必须带 URL 选项 `{"type":"txt"}`**
+`WebFile.name` 由 `UrlUtil.getFileName(analyzeUrl)` + `normalizeWebFileName(name, analyzeUrl.type, replaceExistingSuffix)` 决定；不给 type 时 `forum.php` 路径后缀属 `unExpectFileSuffixs` → 走 HEAD（**不带 Cookie**）→ null → 回落「书名 作者：X」且 `isSupported` 失败。写法 `<直链>,{"type":"txt"}`（`paramPattern = \s*,\s*(?=\{)`）。实测免费/已购附件直链返回 `application/octet-stream` + `content-disposition: attachment; filename*=UTF-8''…`，内容为 UTF-8 TXT。
+
+**K20 `<usehtml>` 简介 + 购买按钮**
+- intro 必须以 `<usehtml>` 开头、末尾 `</usehtml>`（`html = intro.substring(9, lastIndexOf("<"))`），TextView 渲染，支持 `<div>/<b>/<br>/<hr>`。
+- 按钮：`<button>名称@onclick:JS</button>`（`TextViewTagHandler` 按 `@onclick:` `split(limit=2)`）。
+- 点击链路：`BookInfoViewModel.onButtonClick` → `source.evalJS(click)`，**`java` 被覆盖为 `SourceLoginJsExtensions`**（不是 BaseSource）→ 用 `java.getSource()` 取源、`java.toast()` 提示、`java.refreshBookInfo()` 刷新详情页。
+- onclick 串**禁裸 `<`、禁 `&&`**（会被 HTML/TextView 解析吃掉）；本例用 `String.fromCharCode(39)` 造引号，逻辑与拆成嵌套 if。
+- 布局：`【简介】… <hr> 【附件 N 个】（当前金钱：X）` + 每个附件的「文件名 / 大小 / 下载次数 / 售价 / 状态」，未购才出按钮。
+
+**K21 规则字段名是 `lastChapter`**（`lastChapterTitle` 会被两端静默丢弃）；列表页时间用 `updateTime`（`.mtime@text`）。
+
+**K22 `##` 正则切分是 Java `split("##")`**
+`##^###` 会被切成 regex=`^` / replacement=`#`（列表 kind 显示成 `##刘备文`）→ 必须写 `##^#+##`。
+
+**K23 详情页字段细节**
+标题用 `.view_tit@ownText`（否则带 `[分类]` 前缀）；简介只取首帖 `.pione .message`、在 `ul.post_attlist` 处截断、去掉 `<i class="pstatus">`，否则会混入附件块与后续楼层；kind = `.view_tit em` + `.tag-required-vt-tags`（去 `#`、空格连接、` / ` 拼接）；wordCount 取附件大小。
+
+**K24 面板不放账号密码框**（登录页有图形验证码）→ 改「打开登录页（内置浏览器）」(`java.startBrowserAwait` + 回来自动 `SXS_pCheck`) + 「检查登录状态」+「退出登录」；`WebViewActivity.onPageFinished` 会把 WebView Cookie 同步进 CookieStore，所以内置浏览器登录后规则请求即已登录。
+
+### 15.3 实现要点（jsLib 55 函数）
+
+- 变量（`source.getVariable()` JSON）：`host / hosts / autobuy / gap / pub / ms / user / group / money`；`SXS_setVar` 双通道（`setVariable` → `putVariable`）。
+- 附件：`SXS_attList(html)` 解析出 `name/aid/url/pay/price/size/dl`；`SXS_buy`（含 K17 的 already 分支）；`SXS_downloads`（已购/免费直链 + `,{"type":"txt"}`，未购/无附件兜底）；`SXS_intro` / `SXS_buyClick` / `SXS_clickBuy`（K20）。
+- 搜索：`SXS_fetchFormhash(java, src, cache)` + `SXS_search(java, src, key, page, cache)`（formhash 缓存 6h、searchid 按关键词缓存 900s 供翻页、命中「搜索页面已过期」清 formhash、站点洪水文案只 toast 不重试、无 searchid 但有 `threadlist` 时回退返回 POST URL）。
+- 发现：`exploreUrl` 81 行静态 JSON（6 个版块标题行 `url:''` 全宽 + 每版块 4 个排序入口 basis 0.24 + 主题分类入口 basis 0.31），per-kind `url` 写 `@js:SXS_furl2(java,'7','','dateline')`（请求时求值、跟随线路、`{{page}}` 照常替换）。
+- 面板：`loginUi = @js:SXS_rows(source)`（12 行：状态行、打开登录页、检查登录状态、退出登录、自动购买开关、搜索间隔、发布页输入框、一键获取网址路线、测试延时、3 个域名按钮），按钮 action 由 `SXS_act(body)` 生成 IIFE（在外层作用域取 `cache`/`cookie` 再显式传参，**E 版必需**），每个 action 都 toast + `java.reLoginView(true)`。
+
+### 15.4 验证记录（261231）
+
+- LT：`debug_source` 关键词「斗破」→ 20 条；详情（已购）intro 含【附件 1 个】/大小/下载次数/售价/状态：已购买，`downloadUrls` 直链 + `,{"type":"txt"}`；详情（未购 tid=486392）intro 含「状态：未购买」+ 购买按钮，`downloadUrls` = 购买页 URL；`eval_js` 走已购附件购买链路返回「该附件已购买，无需重复购买」（零花费）；`SXS_search(java,source,'斗破',2,cache)` 翻页 URL 正确、page1/page2 各 20 条首条不同；`check_source` 1/1。
+- E：WS 1126 详情（已购/未购）、发现 17 条、搜索 20 条全通过；未登录时全部规则优雅降级（intro=「未登录：请先在书源「登录界面」登录」、列表 0 条、无 JS 报错）。
