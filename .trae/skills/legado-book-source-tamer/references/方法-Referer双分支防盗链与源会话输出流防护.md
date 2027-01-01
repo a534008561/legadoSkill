@@ -101,3 +101,14 @@ CSS 属性选择器含 `?` 必须加引号：`a[href*="watch?v="]`（jsoup 与 B
 4. 修法：**URL 参数一律 percent-encoding**（`urllib.parse.quote`），只有标题文字用原生中文。
 5. 站点行为归档：sort 支持 最新上傳/最新上市/本日排行/他們在看；genre 支持 裏番/泡麵番/Motion Anime/3DCG/2.5D/2D動畫/AI生成/MMD/Cosplay/新番預告(9条模板B)；垃圾参数→59条默认列表(模板A)。
 6. 通用判断：**"多个分类列表一样" = "参数没被服务器识别且站点静默回退"**，先查 HTTP 日志看真实发出的 URL，再对照站点参数白名单。
+
+## 九、270101 复发：站点再次改版 `<source data-src>`（hanime1.life 旧源「无法播放」）
+
+用户报「🌸 hanime1.life 无法播放」。复现：debug_source `watch?v=2246` → 正文 `ContentEmptyException: 内容为空`。
+
+- 根因：站点 2026-12 改版，`<video id="player">` 下 `<source>` **只剩 `data-src`**、`src` 属性不再输出（与 hanime1.me v3.19 同一次改版）；本源的 `H1CONTENT` 只读 `attr("src")` → 返回空串 → 正文空。
+- 新防盗链表现（实锤）：**不带 Referer 直取 `.../jmpres/.../{id}-720p.mp4?token=...` 返回 200 但内容是假 m3u8**（`#EXTM3U` 单段 `https://player.centercdn.top/tip.ts`），带 Referer（watch 页或主站根均可）才返回真 MP4（`ftypisom`）。UA 有无不影响、Range 不影响。⇒ 媒体判活一律看魔数 `ftypisom`，别看 200 或 Content-Type。
+- 新版直链已变主站同域 `/jmpres/.../{id}-{q}p.mp4?token=...&expires=...`（不再 302 到随机 CDN 域）。
+- 修法：`H1CONTENT` 读 `data-src||src`（再兜底 `const source = '...'`），按 `size` 选清晰度（默认 720，`#Q(\d+)` 可覆盖）；返回 `url + ',' + JSON.stringify({headers:{Referer: 章节页, User-Agent: 浏览器UA}})`（URL 选项自带 Referer，不单靠源 header）；jsoup 用 `Packages.org.jsoup.Jsoup.parse`。
+- 验证：双端 LAN 1122/1125 保存回读 0 diff；LT debug_source 正文输出 `...mp4?token=..., {headers...}`；E WS 1126 同样输出；带 Referer 的 Range 实测 `ftypisom`。
+- 同站旧源 `bookSourceUrl=https://www.hanime1.life` 两端各有一份（LT 名「🌸 hanime1.life」、E 名「🔞🎬hanime1.life」），仅 name/group/exploreUrl 不同、jsLib 相同 ⇒ 改 jsLib 要**各自保存**。成品 `examples/hanime1_life_www.hanime1.life.json`
