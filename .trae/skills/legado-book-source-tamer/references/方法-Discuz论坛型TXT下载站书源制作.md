@@ -893,3 +893,78 @@ java.log('fh=' + fh + ' lh=' + (lh ? lh[1] : 'NONE'));
 - 发现页删分类：入口有两份——**顶层 exploreUrl JSON 数组（发现实际使用）+ jsLib 的 SIS_CATS（数据副本，无引用）**，删分类要两处同步删（分组头 `url:""` 项 + 其下版块项，按分组头 title 判断 skip）；注释里「N 分类 M 版块」计数同步改。
 - 调试坑：**eval_js 环境没有全局 book 绑定**（ruleContent 的 book 是 AnalyzeRule 注入的绑定），用 eval_js 测只看楼主会误报「无法识别楼主」；测法＝eval_js 顶层 `var book={author:'…'}` 模拟绑定，或直接 LT debug_source（debug 走真实 Book 流程有 book）。
 - 验证：LT debug 妻孝帖正文＝只剩「1楼 · 『紫曰』」（含图与附件信息），2~20 楼回复全剔除；exploreUrl 100→69 项（9 分类 60 版块）；LT/E 双端保存回读 diff=[]。
+
+## 18. 案例：第一会所 SiS001（cn16.s001.uk，270101）——Quantum WAF（418-UA轮换 + fgc FNV PoW）+ UA 决定模板 + tag.php 游客搜索
+
+> 成品：`examples/第一会所SiS001_cn16.s001.uk.json`（bookSourceType=0，帖子=书、帖子分页=章节、正文只显示楼主楼层）。LT check_source 1/1 通过，LT MCP debug 与 E WS 1126 搜索/发现/详情/目录/正文全链路通过，双端 LAN 1122/1125 保存回读 0 diff。
+
+### 18.1 站点档案（实测）
+
+- Discuz! **7.2**（`meta generator` 实锤），自定义「青青家园」模板 + 原生标准模板**双套并存**。论坛路径 `/forum/`（根路径是年龄门页，`linkToNext()` 按 UA 跳 `/forum/home.php|index.php`，书源直接用 `/forum/` 不受影响）。
+- 主站 `cn16.s001.uk`（cnXX.s001.uk 为镜像编号池）。**发布页**：`https://sis001home.com/`（地址一 `www.sis00l.mobi`、地址二 `www.sis01.mobi`、备用 `www.sis001dz.org`）；`sis001ip.com/web.html` meta-refresh 跳 `sis001dz.org`；tg 提及 `xunse.org`（JS 卡片页，取不了）。发布页链接 host 即论坛入口（host + `/forum/`）。
+- **游客可读版块**：文学区 322/383/592/279/83/96/31/334/385/368/500 + 视频区 349 + 网盘区 187/576/578/544/565/564/580（19 个）。**三大图片分类（251 唯美图坊/553 网拍图片/92 图片鉴赏区全部版块）游客一律锁死**——「列表可读≠正文可读」要按帖子级验证，图片区连列表都 NOPERM。
+- 全站固定置顶（母狗婷婷/AI短剧/Shibari/2FA 公告等 5~8 条）出现在**每个版块页顶部**；自定义模板下它们的 li 有 `dt="dt_3"`，但**每组第一条 li 没有 dt 属性**——dt 属性不可作为过滤依据。
+- 搜索：`search.php` 被 Quantum WAF 常驻 JS 挑战保护 + **用户组权限**（「您所在的用户组无法使用搜索」，需 LEVEL 2 或 VIP，游客/1 级禁用）。
+- 论坛自带「只看该作者」：楼层 `postinfo` 区有 `viewthread.php?tid=X&page=1&authorid=<楼主uid>` 链接——**authorid 过滤视图游客可用，且分页数=楼主实际页数**，是目录「只看楼主」的天然实现。
+
+### 18.2 ★ 新坑 K35：Quantum WAF 按 UA 轮换放行，UA 还决定模板（生死线×2）
+
+- WAF 响应头 `Server: Quantum`，拒绝方式是 **HTTP 418 + Content-Length: 0**（不是 403 也不是挑战页）。同一 UA 策略**随时间轮换**：同一天内，桌面 Chrome UA 先放行后 418；安卓 Chrome UA、okhttp UA 全程放行。
+- **UA 还决定 Discuz 模板**：`okhttp/4.11.0` → **原生标准模板**（列表 `tbody id="normalthread_TID"`、楼层 `table id="pidNNN"` + `td.postauthor` + `div id="postmessage_NNN" class="t_msgfont"`、每页 20 楼）；安卓/桌面浏览器 UA → **自定义模板**（列表 `li.Item.ItemDiscussion` 分「固定主題/重要主題/推荐主题/版块主题」四段、楼层 `<table class="table" id="pidNNN">` + `th id="postmessage_NNN"`、每页 10 楼）。`?styleid=N` 改不了模板（模板由 UA 判定）。
+- 双保险实现：①源 header UA 固定 `okhttp/4.11.0`（拿标准模板，解析最稳）；②`SIS0_fetch` 对**空响应/超短响应**自动按 UA 池轮换重试（okhttp/4.11.0 → okhttp/3.8.1 → 安卓 Chrome → 桌面 Chrome）；③规则层**双模板解析**——列表 bookList 用 XPath union（标准 `tbody[id^=normalthread_]` | 自定义 `版块主题` 头 following-sibling），字段规则用 `A||B` 双选择器回退，楼层解析按 `postauthor cite a`（标准）/`viewProfile a`（自定义）与 `div id=postmessage`（配平）/`th id=postmessage` 双分支。
+- 经验：**遇到 418 空响应先怀疑 UA 轮换**，用手机 HTTP 日志（get_http_log 看 Request 头 + Status 418）定位；「同一 URL 换 UA 一发就中」即实锤。不要把 418 空响应当作网络故障或 XPath 失效去查解析器。
+
+### 18.3 ★ 新坑 K36：fgc PoW（FNV-1a + murmur 终态混淆）与 searchUrl 预热
+
+- 挑战页特征：`<p id="m">正在确认浏览器，马上就好…`，脚本 `var s="<32hex>",d=12,t="<秒级时间戳>"`；`H(x)`=FNV-1a 32 位逐字节 + `h^=h>>>16; h=imul(h,0x85ebca6b); h^=h>>>13; h=imul(h,0xc2b2ae35); h^=h>>>16`（murmur3 终态混淆）；求最小 n 使 `H(s+"."+n) < 2^(32-d)`，cookie `fgc=t.d.s.n`（`max-age=120`）。d=12 → 平均 ~4000 次迭代，Rhino 里 <100ms，**比 SexInSex 的 ccp SHA-256 PoW 还便宜**。
+- Rhino 注意：`Math.imul` 不可用，用 MDN polyfill（`((ah*bl+al*bh)<<16>>>0)+(al*bl)|0`），结果再 `>>>0`。charCodeAt 逐字符即可（参数全 ASCII）。
+- **挑战会落在任何页面**（本次 tag.php/forumdisplay/viewthread 都出现过，频次压力型）。解法：统一 `SIS0_fetch` 包装——检测挑战→正则提取 s/d/t→本地求解→`cookie.setCookie + replaceCookie 双写（LT/E 兼容）+ java.setCookie`→**带显式 `Cookie: fgc=...` 头重试**（显式头不依赖 CookieStore 生效差异）。
+- **searchUrl 预热模式**：searchUrl 是 JS 返回 URL、由核心抓取，核心抓取无法解挑战——让 `SIS0_search` 先 `SIS0_fetch(url)` 预热一次（解挑战+写 Cookie），再返回 URL，核心抓取即可直过。E 版首搜 0 条、复搜 45 条的差异就是这么来的。
+- ruleBookInfo/ruleToc/ruleContent 各字段 @js 里对「疑似挑战/墙页/空响应」的 result 统一走 `SIS0_fetch` 重取（配 fetch 缓存 3 单位 TTL 防重复请求）。
+
+### 18.4 ★ 新坑 K37：游客禁搜站的 tag.php 标签搜索通道 + 只看楼主目录架构
+
+- **tag.php 游客可用**：`tag.php?name=<urlencode(关键词)>&page=N`，标准模板下结果表 `div.threadlist table tbody tr`（th>a 标题、td.forum>a 版块、td.author cite>a 作者、td.lastpost em>a 时间），分页 `div.pages em=总帖数` + `class="last"` 链接=总页数。做 checkKeyWord 用热门标签（巨乳/一代综师），不要用书名类词（标签页标题含标签名，但结果行不一定）。
+- **只看楼主目录**：详情页 JS 从首楼 `只看该作者` 链接提 `authorid` 存 `cache.put('aid:'+tid, 10080)`；目录 = `viewthread.php?tid=X&authorid=aid&page=p`（p=1..last页，作者id视图的 `class="last"` 数字），章节名「楼主·第p页」；正文页带 authorid → 全部楼层即楼主内容（站方过滤，天然准确），无 authorid 时回退按 `book.author` 过滤。作者id视图分页数=楼主实际页数（20 楼/页标准模板、10 楼/页自定义模板）。
+- 标准模板楼层结构：作者=`td.postauthor cite a`、楼层号=`strong id="postnum_NNN">N楼`、时间=`发表于 <date>`、正文=`div id="postmessage_NNN"`（**同一 id 出现两次**：外层 t_msgfont + 内层字号 div，取第一处配平 divBlock 即可）；只看该作者 authorid 在 `postinfo` 区。
+
+### 18.5 其他坑与验证记录
+
+- **K38 去标签正则会吃掉保留的 `<img>`**：cleanPost 尾部统一去标签 `/<[^>]+>/g` 会把前面 img 处理器特意保留的 `<img src>` 一起剥掉（网盘帖图片预览全部消失、正文长度 8519→1014）。修法：改负向前瞻 `/<(?!img)[^>]+>/g`。同类坑：`\r\n` 的 `\r` 记得清，否则正文出现大量空白行。
+- **K39 站内推荐/评分块清洗**：楼层尾「搜索更多相关主题的帖子」块在正文结尾，`cleanPost` 里按标记截尾；`<fieldset>` 评分记录（`misc.php`）直接丢弃，只有 `aid=/attachment` 链接才转「📎 附件：名（大小）URL」。
+- **K40 check_source 抓出 exploreUrl 条目错位**：制作脚本里 `for t, f in [(fid, name)...]` 解包顺序写反 → `title=322, url=SIS0_furl(java,文学作者区)`。**用绝对 URL 直调发现页（`::URL`）不会覆盖 exploreUrl 条目**，只有 check_source 会逐条求值所有入口——JSON 组装的源必须跑一次 check_source 当最后门禁。
+- 双模板清单页的「版块主题」分页：标准模板 page1 的 normalthread 就有 31 条（置顶占 stickthread 不占 normalthread），`forum-{fid}-{{page}}.html` 从 1 自然翻页；自定义模板 page1 的普通区只有 2~3 条（模板把固定/推荐排第 1 页），属可接受降级。
+- 列表行字段双模板回退写法（`||`）：name=`span[id^=thread_] a@text||div.Title > a@text`，author=`td.author cite a@text||span.DiscussionAuthor a@text`，kind=`th em a@text||div.Title em a@text`，updateTime=`td.lastpost em a@text||span.DiscussionAuthor em@text`。
+- 权限门帖子在列表层用 XPath `not(contains(.,"阅读权限"))` 预过滤（标准分支），自定义分支保留（打开时给墙提示）；详情 kind 只查首楼块的「阅读权限」避免全页误标。
+- 验证记录（270101）：LT MCP debug 搜索（45 条）/发现（31/45 条）/详情/目录（authorid 视图）/正文（1 楼楼主正文+39 图+网盘 URL）全链路通过；LT check_source 1/1；E WS 1126 搜索（预热后 45 条）/发现 45/详情/目录/正文全链路通过；双端 LAN 保存回读 0 diff。**本轮无 GH TOKEN 未推送 GitHub**。
+
+### 18.6 270101 用户实测迭代：按楼分章 + 作者合集按钮 + 发现页裁剪（K41~K42）
+
+- 用户反馈四项：①长篇收藏区整本连载堆在一章 → 按楼主每一层发帖算一章；②简介 usehtml 加「作者全部帖子」按钮，点击后作者全部帖子形成一本书、一帖一章；③去视频分区；④TXT小说打包区游客无法下载、去掉。
+- **K41 按楼分章（目录/正文锚点法）**：authorid 楼主视图逐页收集楼主楼层（`SIS0_floorBlocks` + 每楼 `SIS0_pidOf`），**楼主多楼 → 一楼一章**；章节名 = 楼内 `<h2>` 主题 → 前 4 行里匹配 `第N章/节/话…` 或 ≤16 字的行 → 首行截 30 字 → 「M楼」兜底；章节 URL = `viewthread.php?tid=X&authorid=aid&page=P#pidNNN`（锚点不参与请求，仅作规则参数），正文 JS 检测 `#pid` 锚点 → 只输出该 pid 楼层。楼主单楼帖维持单章。**坑：authorid 过滤视图会附带「最后回复」楼层（可能是版主/他人，带 `<a name="lastpost">`）**——分楼目录与正文都要按首楼作者（楼主名）再过滤一遍，否则多出他人楼层。占楼等空楼层（无文字无图）跳过不出章。
+- **K42 作者合集（游客侧数据源只有两条）**：①`tag.php?name=<作者名>` 分页收集（本站高产作者以自己 ID 作标签是惯例，如 AboutYou 2929 帖、一代综师 106359 帖；上限 25 页/400 条）；②作者空间 `space.php?uid=X` 的「主题」模块（游客仅见最近几帖）。**空间插件 mythreads/myblogs「更多」页对游客只回 shell**（登录墙，不能当数据源）；`forumdisplay.php?fid=X&filter=author&authorid=` 参数被服务端忽略；论坛自带搜索（含按作者搜）需 LEVEL 2/VIP。实现形态：详情页 intro 返回 `<usehtml>` + `<button>标签@onclick:IIFE</button>`（onclick 作用域=SourceLoginJsExtensions，**cache 绑定不保证存在 → 合集开关标志存书源变量 cfg.modes/cfg.aunames（setVariable），cache 只作列表加速缓存，且 onclick IIFE 里 try/catch 捕获 cache/cookie 再显式传参**）；开合集=收集列表→置标志→`java.refreshBookInfo()` 重跑 ruleBookInfo；**ruleBookInfo 显式配置 `tocUrl` 字段**（@js：合集模式返回伪 URL `SIS0AU:<uid>#<tid>`，否则返回本书 URL——不要返回空串），ruleToc 检测伪 URL 前缀 → 章节=作者全部帖子（一帖一章，章节 URL=`viewthread.php?tid=X&authorid=作者uid`，正文=该帖全部楼主楼层）；书名同步变「作者·帖子合集」，按钮变「↩ 返回单帖」。`java.refreshBookInfo()` 在 LT/E 的 onclick 作用域均可用（E 待真机人工点击确认）。无同名标签作者 → 收集 0 条，按钮 Toast 说明并保持单帖模式。
+- 发现页裁剪同步改 build 脚本与注释计数；**check_source 仍是 JSON 组装源的必要门禁**（本轮 explore 条目数从 19→10）。
+- 验证（270101）：LT debug 祭凰殇帖目录=6 章（章节名「第十一章 与老宋的第二次」等，版主回复已剔除）、`--URL#pid` 锚点正文=【2楼】该楼内容；LT eval_js 合集收集 AboutYou=400 条（标签通道）、缘生缘灭=0 条（无同名标签，优雅降级）；E WS 1126 发现 31/45、分楼目录 6 章、锚点正文（第十一章）通过；check_source 1/1；双端 LAN 保存回读 0 diff。
+
+### 18.7 270101 需求澄清迭代：「作者」→「上传者」+ 版块扫描通道（K43）
+
+- 用户澄清：合集按钮要的是**上传者（发帖人）**的全部主题帖，不是小说作者。改名 + 扩数据源。
+- **K43 游客拿上传者全量主题帖的现实边界**（逐项实测）：空间插件 mythreads/myblogs/myreplies「更多」页游客只回 shell；`home.php?mod=space&uid=&do=thread` 是「coming soon」壳；`forumdisplay.php?fid=&filter=author&authorid=` 被服务端忽略；论坛搜索（含按作者）需 LEVEL 2/VIP。**游客可用的只有三条**：①`tag.php?name=<上传者ID>`（高产上传者以 ID 作标签是惯例，AboutYou 实测 400 条命中上限）；②**上传者所在版块最近页扫描**——版块列表 `forum-{fid}-{p}.html` 自带作者列（`td.author cite a`），逐页解析 normalthread 行按上传者名过滤（当前版块最多 15 页、连续 4 页无新帖止损；其余 9 个小说版块各浅扫 3 页、连续 2 页止损）；③上传者空间「主题」模块（仅最近几帖）。合并去重上限 400 条，全通道无缓存跑一次约 12~40s（按钮 Toast 进度）。
+- fid 从帖子页面包屑 `forum-(\d+)-\d+\.html` 提取并嵌进按钮 onclick；合集缓存 key 带 fid 匹配校验（换版块重扫）。
+- **测试期突发限流现象**：eval_js 连续几十个请求（多版块扫描）会触发站点对手机 IP 的临时 418，随后 1~2 分钟内的目录请求全空 → toc 落回「楼主·第1页」单章兜底（可用但缺章），冷却后恢复。验证时要在限流窗口外复测，勿把突发限流误判为规则缺陷。
+- 验证：LT debug 祭凰殇帖按钮 onclick 含 fid='334'、目录 6 章；LT eval_js 缘生缘灭全通道=1 帖（其最近确实只有此帖可发现）；check_source 1/1；E WS 发现 31/45、按钮含 fid、目录 6 章（限流冷却后）；双端保存回读 0 diff。
+
+### 18.8 270102 需求迭代：按钮=「调起加入书架」新书（深链伪书籍 URL，K44~K48）
+
+- 用户需求：原帖详情页「上传者全部主题帖」按钮点下去不要原地刷新本书，而是**调起「放入书架」流程**，生成一本新书《上传者·全部主题帖》。参考书源（同环境 LegadoTeam 内）：「🎦 iwara·MMD视频」详情页作者行「📚 全部作品」按钮。
+- **参看 iwara 做法**：伪书籍 URL 是**真实可 200 取回**的 API URL（`/videos?user=<uid>&page=0&limit=50&un=<name>`，目录分页靠 `nextTocUrl`）；按钮 = `<button>📚 全部作品@onclick:java.openUrl('legado://import/addToBookshelf?src='+encodeURIComponent(伪URL))</button>`；伪书详情/目录按 URL 模式识别，走单独分支。要点：**伪 URL 一定是一个真能取回的地址**（详情核心抓取会先请求它）。
+- **K44 本站伪书籍 URL 选型**：`<base>space.php?uid=<uid>&tid=0&fid=<版块>&un=<urlencode(上传者名)>`。`tid=0` 作伪书标记（`SIS0_authorBookUid` 只认 `space.php?` + `tid=0`）；`space.php?uid=` 游客 200 可回（标题 `<名>的个人空间` 直接给作者名，还能省一次空间页请求）；不能用 `viewthread.php?tid=0`（详情抓取会打到错误页/可能落墙）。**详情页 WebBook 仍会请求一次伪 URL**（AddToBookshelfDialog load + BookInfoActivity 再 load 各一次，HTTP 日志可见 space.php 两次 200），所以 ruleBookInfo 的每个字段函数都必须在读 `result` 之前先判伪书直接返回（name/author/kind/intro/lastChapter 全走伪书分支）。
+- **K45 深链写法与三级匹配（源码 AddToBookshelfDialog.kt）**：`legado://import/addToBookshelf?src=` + encodeURIComponent(`<伪书URL>,{"origin":"<bookSourceUrl>"}`)。匹配顺序：① `src` 里 `,{...}` UrlOption 的 `origin` → `getBookSource(origin)`；② `getBookSourceAddBook(NetworkUtils.getBaseUrl(url))` = `bookSourceUrl` **精确相等**（只对主域有效）；③ 遍历启用且有 bookUrlPattern 的源，`bookUrl.matches(pattern.toRegex())` **整串匹配**。带上 `,{"origin":...}` 后即使切换了线路前缀（www.sis00l.mobi 等）也能命中 ①。**bookUrlPattern 必须同时放行两样**：a) `,{...}` 后缀 `(?:,\{[\s\S]*\})?`；b) 伪书分支 `space\.php\?[^"'#\s]*?\btid=0(?:[&#][^"'#\s]*)?`。顺手补一个老坑：`viewthread\.php\?…?tid=\d+` 这种 lazy 写法在整串 matches 下会被 `&authorid=` 等尾随参数卡掉 → 每个分支末尾加 `(?:[&#][^"'#\s]*)?`。
+- **K46 onclick 的绑定只有 `result/java/book`**（BookInfoViewModel.onButtonClick → SourceLoginJsExtensions，Reference：`put("result",null); put("java",java); put("book",book)`）——**没有 source / cache / cookie**。所以按钮 onclick 只做 `java.openUrl('深链')`（深链在 intro 生成时用 `SIS0_collDeep` 拼好；单引号 `String.fromCharCode(39)`；onclick 内禁裸 `<` 与 `&&`）。**收集放到 ruleToc**（规则上下文有 cache/cookie）：伪书 tocList 首次运行收集并 `SIS0_toast` 提示（约 10~40s），结果 `cache.put('SIS0coll:'+uid, …, 10080)` 缓存 7 天；伪书简介只读缓存显示「已收集 N 帖 / ⏳ 尚未收集（打开目录时自动收集）」。
+- **K47 「🔄 重新收集（清缓存重扫）」按钮**：onclick 里 `java.getSource().getVariable()/setVariable()` 把 `cfg.recoll=uid` 写进书源变量，再 `java.refreshBookToc()`（BookInfoActivity 监听 `EventBus.REFRESH_BOOK_TOC` → `loadChapter`）；伪书 tocList 开头见 `cfg.recoll===uid` → 清标志 + `cache.delete('SIS0coll:'+uid)` → 重新收集。LT `eval_js` 实测 `cache` 对象有 `delete`（object CacheManager）。E 版同样走 try/catch 包住。
+- **K48 去掉 ruleBookInfo.tocUrl**：`BookInfo.kt`: `tocUrl` 空 → `tocUrl = baseUrl`，且 `if (tocUrl == baseUrl) tocHtml = body`（详情页 body=空间页）；之后 `getChapterList` 直接用 tocHtml 跑 chapterList 规则 → 伪书分支忽略 `result` 即可（不再需要旧版 `SIS0AU:` 伪 tocUrl 与 `cfg.modes/aunames` 原地刷新开关，已全部删除）。
+- 附带观察：AddToBookshelfDialog 保存完会拿书名（`上传者·全部主题帖`）在用户其它书源里触发一次并发搜索，属 Legado 正常行为，无需处理。
+- 验证（270102）：LT debug 伪书 URL（seed 缓存）→ 书名「缘生缘灭·全部主题帖」/作者/分类「上传者合集」/最新章节「共2帖」/intro usehtml 带重扫按钮/目录 2 章+正文 OK；LT debug 原帖 → intro 单按钮 `📜 上传者全部主题帖（新书·加书架）` + `java.openUrl('legado://import/addToBookshelf?src=…')`；LT eval_js 实发深链 → HTTP 日志 space.php 200×2；LT check_source 1/1；E WS 1126 原帖详情按钮 OK、伪书详情+**真实收集**目录=1 章（【祭凰殇】（1-42））OK；双端 LAN 保存回读 0 diff。
+- **K49 合集列表乱序**：`collList` 把 4 条通道（ID 标签 / 当前版块扫描 / 其余版块浅扫 / 空间主题）按扫描先后拼接，条目顺序取决于通道与翻页次序，发布多的上传者目录看起来完全乱序。修法：`SIS0_collSort(coll)` 按帖子 ID **升序**（Discuz tid 自增≈发帖时间；用户要求「第一章=最老那个」，最早的在前），在 `SIS0_collGet`（读缓存时）、`collList` 缓存命中返回与写入前三处都过一遍，旧缓存不用清也会立即纠正。（270101 先做过一版倒序被用户否掉：合集阅读顺序要旧→新）
+- **K50 文学作者区(322)/原创人生区(383) 发现页空白**：这两版块列表的帖子**全部是 `tbody id="stickthread_N"` 置顶行**（作者/题材是分类 type，`pin_1` 本版置顶 / `pin_2` 分类置顶），page1 一条 `normalthread` 都没有 → 只选 normalthread 的发现规则 = 0 条。修法：ruleExplore.bookList 增补置顶行分支 `//tbody[starts-with(@id,"stickthread_") and .//em[a[contains(@href,"filter=type")]] and not(.//em[a[contains(@href,"typeid=528")]]) and not(.//img[contains(@src,"pin_3")]) and not(contains(.,"阅读权限"))]` —— 要**有 type 分类**（排除普通版块那种无分类的置顶公告/版务，如 96/334/31 的「论坛勋章」「转文奖励」）、**非版务(typeid=528)**、**非全局置顶(pin_3 = 站级广告 母狗婷婷/BT招聘/AI短剧/Shibari 等)**、无阅读权限。**XPath 坑：`em[a[...]]` 只匹配直接子元素，页面上 em 在 tbody>tr>th>em 里，必须写 `.//em[...]`**（lxml 单测 322=26 条、383=27 条、96 仍 45 条不变；LT debug `::forum-322-1.html` 列表 26 条、首条详情/目录/正文正常）
+- **K51 「登录界面打不开」= loginUrl 引用了不存在的函数**：本站源 `loginUrl` 曾写成 `@js:(… return SIS0_pLoginEntry(java,c,k);)()`，但 jsLib 里从来没有 `SIS0_pLoginEntry`（改版时遗留）。源码链路（LT `SourceLoginDialog.onFragmentCreated` → `renderLoginUi` → `evalUiJsResult`）：**渲染 loginUi 的动态 JS 时会把 `getLoginJs()` 拼在前面一起 eval**（`"$loginJS\n$jsStr"`，`getLoginJs()` 对 `@js:` 取内层、对纯文本原样返回）；被拼入的 IIFE 抛 ReferenceError → 整个脚本失败 → 一行都不渲染（表现＝登录界面打不开/空白）。**同一条 loginJS 还会拼在每个按钮 action 前面**（handleButtonClick），且 LT 点「确定」时（面板有文本输入框→loginData 非空）会检查 `typeof login=='function'`，否则抛 `Function login not implements!!!`（E 同）。**修法**：`loginUrl` 只放一句无害前导 JS `function login(){ return 'ok'; }`（必须非空、且必须自带 login()）；任何要放在 loginUrl 里的函数都必须真实存在于 jsLib 或用内联 JS 自给自足。验证法：LT `eval_js` 里复刻 `eval(getLoginJs + "\n" + loginUiJs)`、`eval(getLoginJs + "\n" + buttonActionJs)`、`eval(getLoginJs + "\nlogin()")` 三段都不报错（本次 rows=10 / action 正常 / login()='ok'）；再双端保存回读 0 diff。
