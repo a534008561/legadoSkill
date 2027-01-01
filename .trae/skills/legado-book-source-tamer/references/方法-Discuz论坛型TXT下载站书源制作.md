@@ -780,3 +780,116 @@ java.log('fh=' + fh + ' lh=' + (lh ? lh[1] : 'NONE'));
 - `SXS_pSign(java)`：先查状态 → 已签到只 toast「今日已签到（连续 N 天，累计 M 天）」；未签到且 `captcha=0` 时直接 POST ajax 签到（站点将来关验证码时可用）；否则 `java.startBrowserAwait(签到页, '每日签到')` 走内置浏览器人工输验证码点「签到」，返回后复查并 toast「签到成功（连续 N 天…）」/「仍未签到」
 - 面板行：「每日签到（需验证码）」放「退出登录」后（半宽，与「自动购买」成对）；状态写变量后按钮文字按当天变「今日已签到（连续 N 天）」（`SXS_today()` 判日期）
 - 验证：node mock 单测 4 分支（已签到只提示不开浏览器 / 未签开浏览器后复查成功 / 未签复查仍未签 / 未登录页）全过；LT 真机 `SXS_signInfo` 实测 `{ok:true,signed:0,captcha:1,status:"今日未签到",streak:"1",total:"26"}`；POST 错验证码实测返回 `{"code":11,"msg":"验证码错误，请重新输入"}`（无误伤）；双端 LAN 1122/1125 保存回读一致
+
+## 17. 案例：SexInSex 色中色论坛（sexinsex.net，270101）——Discuz! 6.0.0 PC 模板 + 自研 ccp PoW + 游客可读性由 UA 决定
+
+> 成品：`examples/SexInSex_sexinsex.net.json`（bookSourceType=0，帖子=书、分页=章节、楼层=正文）。
+
+### 17.1 站点档案（实测）
+
+- Discuz! **6.0.0**（不是 X 系列！），桌面主题为自研 "ec"（绿色田园）+ 手机风格 styleid=27（移动 UA 访问会被页内 JS 重定向到 `?styleid=27`）。
+- 主域名 `sexinsex.net` / `sis.xxx` 在国内被握断（sandbox 与手机直连均 Connection reset）。发布页 **`https://1r2r3r.com/`**（同源备用 sshuba.com；注意 `a.1r2r3r.com` 是论坛而 `1r2r3r.com` 是发布页）。
+- 镜像规则：官方型域名 `1x2x3x.com`（x∈{c,f,k,r,g,q,y,u,s,z,m,h,x,v…}，可 4 段如 1u2u3u4u.com），**任意前缀子域名直达论坛**（a.1c2c3c.com、bbs.1c2c3c.com…）；发布页 updateList 里还有大量第三方命名镜像域名与 174.127.195.x IP 段（多为反代，不稳）。
+- 实测手机可达：a.1c2c3c.com、a.1f2f3f.com、a.1k2k3k.com、c.1r2r3r.com、1c2c3c.com、1f2f3f.com、1k2k3k.com、1g2g3g.com、1y2y3y.com（1q1q1q.com 是论坛但 archiver 探测失败）。
+
+### 17.2 ★ 新坑 K25：UA 决定游客可读性（先换 UA 再下结论）
+
+- 手机默认 UA（Chrome/152）访问 `viewthread`/部分版块一律返回 567 字节「您还没有登录，请登录后再尝试访问」墙页；换成桌面 **Chrome/131 + Accept/Accept-Language** 头后，游客能直接读 thread 页（版块列表仍按用户组权限：大多数版块「访问条件: 支持 > 1」）。
+- 诊断教训：**用 firecrawl / 默认 UA 抓到的"墙页"不代表结构需要登录**。本轮最初以为全部帖子都要登录，换 UA 后发现游客可读，规则全部不用降级通道。
+- 结论：对 Discuz 站先固定 `header` 里的桌面 UA（本源 Chrome/131），再判断游客权限。
+
+### 17.3 ★ 新坑 K26：登录页自研 ccp PoW（SHA-256 前 N 位为 0）
+
+- `logging.php?action=login` 首次访问返回 2.5KB 安全验证页：`var B="<epoch>.<rand>",N=16`，浏览器脚本暴力枚举 C 使 `sha256(B+"."+C)` 前 N 位为 0，写 cookie `ccp=<B>.<C>;path=/;max-age=14400` 后 `location.replace` 重进。
+- Rhino 求解（jsLib `SIS_powSolve`）：`java.digestHex(B+'.'+C,'SHA-256')` 循环，实测 ~3.7k 次命中（128ms）；`SIS_powOk` 支持非 4 倍数位数的半字节判断。求解后 `cookie.setCookie(base,'ccp=...')` 再 GET 一次即得登录表单。
+- ★★ **Rhino Java/JS 字符串严格比较陷阱**：`java.digestHex` 返回的是 Java String，`String(hs)` 之前 `hs.substring(0,4)==='0000'` **恒 false**（对象身份比较）→ 表现为「永远求解不到、白跑几十万次」。必须先 `String(hs)` 再比较。（与「Rhino-JavaString 正则替换歧义」同族，但这次坑在 `===`。）
+
+### 17.4 ★ 新坑 K27：Discuz 6 登录 POST 必须 Referer/Origin，否则静默失败
+
+- `POST logging.php?action=login`（body：`formhash&referer=index.php&loginfield=username&username&password&questionid&answer&cookietime=2592000&loginmode=&styleid=&loginsubmit=true`）**不带 Referer/Origin 时**：响应 200、无任何错误文案、直接回显登录页、`cdb3_sid` 被换新 —— `submitcheck` 静默失败。
+- 补 `Referer: <登录页URL>` + `Origin: https://<host>` 后才走验证：错误文案「用户名无效，密码错误或安全问题回答错误，您可以有至多 5 次尝试」（失败 5 次会触发图形验证码，须转内置浏览器）。
+- 诊断手段：MCP `set_http_log_recording(true)` + `get_http_log(id)` 对比两次请求头，一眼定位。
+- 登录态检测：`memcp.php`（游客=567B 提示页；会员=控制面板页），面板用 `SIS_whoami` 抓「欢迎您：xx / uid / 用户组」。
+
+### 17.5 Discuz! 6.0.0 PC 模板结构（与 X3 差异大）
+
+- 版块列表：`table[summary="forum_<fid>"]`，行 tbody id = `normalthread_<tid>` / `stickthread_<tid>` / `tgfold_<tid>`（三级置顶）；标题 `span#thread_<tid> a`；作者 `td.author cite a`；分类标签 `th em a`；回复/查看 `td.nums`；最后发表 `td.lastpost em a`；分页 `div.pages` 内 `a[href^=forum-<fid>-]` + `a.next`。
+- 详情页（viewthread）：面包屑 `#nav`（`»` 分隔，末段=标题）；`<h1>` 内 `<a href=forumdisplay...typeid=N>[分类]</a> 标题`；每楼层 `table id/summary="pid<pid>"`：`td.postauthor cite a`=作者、`div.postinfo strong`="N楼" + `发表于 日期`、正文 `div#postmessage_<pid>.t_msgfont`（**可能嵌套一个同 id 的内层 div**）；分页 `div.pages` 的 `<em>&nbsp;总页数&nbsp;</em>`（**请求超出总页数的页码会被钳制到末页**，故目录按 em 生成不会越界）。
+- 正文提取用 **div 平衡扫描**（`SIS_divBlock`）而不是非贪婪正则（嵌套 quote div 会截断）；剔除 `fieldset>(本帖最近评分记录)`、`p.posttags`(相关标签)、`div.notice`(附件提示)、`span.postratings`(感谢按钮)。
+- archiver 兜底：`archiver/?tid-<tid>.html` / `archiver/tid-<tid>-page-N.html` 游客可读（但 fid 列表页要登录），已写进注释备用。
+
+### 17.6 权限模型与发现页
+
+- 逐版块探测（80 个）：游客仅 9 个版块可列表：123 建议帮助、386 15秒GIF、369 我的私密趣事、364 压力释放吐槽馆、25 亚洲无码、58 亚洲有码薄码、229 欧美无码原创、466 亚洲无码原创、450 BT AI 无码；**其余全部需登录（支持>1）**，搜索也 login-only（`search.php?srchtype=title&srchtxt=<kw>&searchsubmit=yes`，GET）。
+- 用户明确要求：**发现页只放游客可读版块**（3 组 9 按钮），登录后其它版块自行浏览器浏览 —— 避免"发现列表大量为空"。
+- 官方 `check_source` 必报「搜索失效」＝游客禁搜所致（预期，非规则错误）。
+
+### 17.7 面板与线路（沿用尚香书苑模式）
+
+- loginUi=`@js:SIS_rows(source)`（jsLib 显式传参风格）：状态行、用户名/密码/安全提问(select)/回答、账号登录、内置浏览器登录、检查登录状态、退出登录、发布页输入框、一键获取网址路线、测试延时、各线路按钮（ms 前置）。
+- 按钮动作统一 `SIS_act()` IIFE 包裹：外层取 `cache/cookie` 为 c/k **显式传参**（jsLib 函数体内取不到作用域绑定，本轮 pLogin 首版直接引用全局 `cookie` 在 action 环境抛 ReferenceError → 需把 cookie 作为参数传入）。
+- 发布页解析只收官方型域名：`<ul id="home">` 链接 + `[a.1c2c3c.com]` 方括号专属地址 + `1x2x3x` 官方域名链接，排除第三方命名镜像，避免按钮爆炸。
+- 测速探针用 `/bbs/archiver/`（5.9KB）而非 index.php（561KB），判据含 Archiver/SexInSex/Discuz。
+
+### 17.8 验证记录（270101）
+
+- source_lint 全通过；LAN 1122/1125 保存回读 27 字段（仅服务器字段差）。
+- LT `debug_source`：发现（123/386/25/58/229/466/450/364/369 全部 23~32 条）→ 详情（书名/作者/分类/简介/共N页）→ 目录（单页→「正文」，42/44/48/181/1137 页→逐页章节）→ 正文（楼层/作者/时间/图片/引用完整，评分记录与相关标签已剔除）全链路通过；墙帖正文降级为「【本帖需要登录】…」提示。
+- E WS 1126：发现/详情/目录/正文同链路通过（369 版块 25 书、26 章目录）。
+- 未验证：登录成功路径（无账号）、登录后搜索结果页结构、发布页按钮真机交互。
+
+### 17.9 270101 补验：真账号登录 + 权限分级（K28~K30）
+
+- 测试账号（yayiayi / LEVEL 1 未达合格）走面板同路径 `SIS_pLogin` 一次成功：ccp PoW → formhash → POST（Referer/Origin）→ CookieStore 出现 `cdb3_auth=` / `cdb3_invp_lr=<uid>_<日期>`。**登录判定必须 whoami 优先**：登录页 CSS 里就有 `#seccode` 字样，`indexOf('seccode')/indexOf('验证码')` 会把成功响应误判成「需要验证码」（K28——判验证码只认强特征：请输入验证码/验证码错误/seccodeverify/name="seccode"）。
+- `SIS_whoami` 锚点（ec 主题）：用户名 `a.ec-user-name[title=]` 或 `memberinfo_avatar` 里 `space.php?action=viewpro` 链接文本；用户组 `用户组:</label><font>…</font>`；UID `UID:</label> N`。 memcp.php 无「欢迎您」文案。
+- 权限分级（K29）：登录 ≠ 全通——LEVEL 1 可浏览多数版块（383/185/186 等），部分版块仍墙（71）；**搜索按用户组放行，LEVEL 1 无权搜索**（`您所在的用户组(LEVEL 1(未达合格))无法进行此操作`），故 check_source「搜索失效」是权限问题非规则问题；墙页要区分「未登录」与「用户组权限不足」两种文案（`SIS_isGroupWall`：您所在的用户组 + 无法进行此操作/访问条件）。
+- 简介兜底（K30）：无简介帖的 `<meta name="description">` 是「标题 - 版块 - SexInSex! Board」SEO 兜底，不能当简介用——判断含 `SexInSex! Board` 或 ` - ` 时改取首楼 `postmessage` 文本（前 220 字）。
+- 状态：LT debug（383 登录后列表 19 条 → 详情/目录/正文）+ E WS（369 游客 25 书 57 章正文）通过；check_source 因测试账号组无搜索权保持「搜索失效」（预期）。
+
+### 17.10 270101 增补：色中色小说插件「查看全书目录」（novelnav / book.php）
+
+- 色城原创/转帖小说帖页会被站方插件注入 `novelnav` 块：`<a class="nn-bookbtn" href="book.php?tid=<tid>">查看全书目录</a>《书名》全部章节 (共 N 章，已发至第 M 章)`——**一章=一个独立 thread**。
+- `book.php?tid=<任意章节tid>` 返回独立主题的书目录页（11KB、自有 novel 主题）：`h1.nv-title`=书名（无【】与章节后缀）、`.nv-meta` 含 `作者：<a href="space.php?uid=…">`、开始/最后更新、`共 N 章，已发至第 M 章`；`.nv-intro`=简介；`.nv-grid > a.nv-ch[data-tid][href="book.php?tid=X&read=1"][title="第N章 章名"]`=章节列表（顺序=正序）。
+- 阅读页 `book.php?tid=X&read=1`：`h1`=章名、`.nv-meta`=作者/发布时间/约N字、**正文在 `div.nv-body#postmessage_<pid>`**；内嵌「版主评語」table 与「读文前请点击右上角/读文后请点击左下角支持楼主」提示行，需剔除。
+- 书源实现（SIS_ 系列新增）：`SIS_isNovelThread`（nn-bookbtn/novelnav 判据）→ ruleBookInfo 的 name/author/intro 优先取 book.php（nv-title 去书名号、作者、nv-intro），lastChapter 用「共 N 章·已发至第 M 章」；ruleToc.chapterList 先试 book.php 的 `.nv-ch`（title=章名、href 绝对化），失败回退帖子分页；ruleContent 判 `class="nv-body"` / baseUrl 含 book.php → 取 nv-body（SIS_novelBody：div 平衡 + 版务噪音剔除）。
+- 效果：从任何一章 thread 打开 → 目录=整本书全部章节（如 12 章「第1-2章/第3章 望子成龙/…/第13章」），点章节直接读对应阅读页；普通（无插件）帖保持「帖子分页=章节」逻辑不变。
+- 验证：LT debug（13085321 积分时代：书名/作者/共13章→目录 12 章→第1-2章正文）+ E WS 1126 游客态同链路通过；book.php 对游客可读（自有主题页不做 UA 墙）。
+
+### 17.11 270101 补坑：详情页书名不生效 = ruleBookInfo.canReName 未配置（K31）
+
+- 现象：从发现/搜索列表点开小说帖（列表行 name=帖子标题「第13章」），详情规则明明正确求出书名「积分时代」（debug、HTTP 日志、eval_js 三方验证全对），UI 上书名却不变。
+- 根因（Legado 源码 BookInfo.analyzeBookInfo）：
+  ```kotlin
+  val mCanReName = canReName && !infoRule.canReName.isNullOrBlank()
+  if (名字非空 && (mCanReName || book.name.isEmpty())) book.name = 提取名
+  ```
+  **书源 JSON 的 ruleBookInfo 必须显式写 `"canReName": "1"`**（任何非空值），否则 mCanReName 恒 false；而 book.name 已被列表行名占用（非空）→ 永不改名。列表行名非空是常态，所以这个坑对「列表名≠详情名」的源（论坛帖、目录页书名、需要 JS 换名的源）几乎必中。
+- 排查链路（值得复用）：①手机 HTTP 日志（get_http_logs）确认 UI 真的发了详情规则的网络请求（book.php×3=name/author/intro 各一次）→ 请求成功；②eval_js 绑定书源复现规则链（java.ajax 帖页→SIS_infoName）→ 返回正确；③只剩 Legado 侧 → 抓 BookInfoViewModel→WebBook.getBookInfoAwait→BookInfo.analyzeBookInfo 源码 → 发现 canReName 门槛。**规则没问题但 UI 不生效时，先怀疑 App 侧门槛字段**。
+- 附带事实：BookHelp.formatBookName/formatBookAuthor 用 nameRegex(`\s+作\s*者.*|\s+\S+\s+著`)/authorRegex(`^\s*作\s*者[:：\s]+|\s+著`) 净化，不影响正常书名作者；书架长按手动改名的书点「刷新」走 loadBookInfo(book,false) 不覆盖；upBook(详情页打开,tocUrl空) 与搜索/发现点开走的 loadBookInfo 默认 canReName=true，配合书源 canReName=1 才会改名。
+- GitHub raw 注意：gedoor/legado 默认分支已变为 record2021（master 404），主仓库用 `raw.githubusercontent.com/LegadoTeam/legado/master/...`；详情解析链 BookInfoViewModel→WebBook→BookInfo 三个文件均可 raw 直读。
+- 修复：ruleBookInfo 加 `"canReName": "1"` + 注释补【书名】说明；LT/E 双端保存回读 diff=[]，LT debug 详情/目录/正文复验通过。
+
+### 17.12 270101 补坑：nv-title 内嵌站方标注标签混入书名（K32）
+
+- 现象：单篇小说帖（如 tid=6729379）书名显示成「幻身记 <span class="nv-tag">单篇</span>」——book.php 目录页 `h1.nv-title` 的 innerHTML 里带站方标注 `<span class="nv-tag">单篇</span>`，书源正则捕获后只做了实体解码没剥标签（用户实测报错）。
+- 修法（SIS_infoName）：先整块移除 nv-tag 元素（`<span[^>]*nv-tag[^>]*>[\s\S]*?</span>`），再兜底剥其它内嵌标签（`<[^>]*>`），最后才 ent/trim/去书名号。**顺序不能反**：先剥标签会把「单篇」文本留在书名里（剥标签≠移除元素）。
+- 连带发现（单篇帖形态）：novelnav 文案是「查看全书目录 + 本主题的正文在首帖，可以用阅读模式分页阅读」——**没有「共 N 章，已发至第 M 章」**，lastChapter 原回退「单页」不准确，加判 `nn-bookbtn + 正文在首帖` → 输出「单篇」；单篇的 book.php 目录 = 阅读页分页（`a.nv-ch title="第N页" href="book.php?tid=X&read=1&pg=N"`），目录/正文逻辑天然兼容，无需特判。
+- 调试坑：eval_js 里同一次脚本连续裸 java.ajax 5~6 个请求会触发站点软限流，返回约 6KB 的异常壳页（无 nv-body），造成「正文解析失败」的假象；真实链路（concurrentRate 1/1500 + Legado 重试）不受影响。**验证脚本要控制单次请求数或分次跑**，不要把一次验证脚本的异常响应当作规则缺陷。
+- 验证：LT debug tid=6729379（幻身记/clinxi/[人妖]/单篇/2页目录/正文完整）+ tid=13085321 复验（积分时代/共13章·已发至第13章/12章目录）零回归；LT/E 双端保存回读 diff=[]。
+
+### 17.13 270101 补坑：书源图片加载慢于网页 = 图片请求同样吃 concurrentRate（K33）
+
+- 现象：用户反馈「书源图片加载慢，网页一下加载出来了」。HTTP 日志里看不到图片请求（Legado 图片走独立的 Coil/Glide 图片通道，不经书源请求日志）。
+- 根因（Legado 源码 AnalyzeUrl.kt）：`getByteArrayAwait() → getResponseAwait() → concurrentRateLimiter.withLimit{}`——**图片下载与文本请求共用书源级 concurrentRate**。1/1500 下每张图排队 1.5s，一帖 6~8 张图光间隔就 10s+；而网页端浏览器全并发加载，体感差距巨大。
+- 修复①（减请求量）：Discuz 楼层正文里混着站内 UI 小图标（`images/green/attachimg.gif` 附件箭头、`images/attachicons/*.gif` 附件类型图标、`images/smilies/*.gif` 表情），都不是正文内容——cleanPost 里按**相对路径 `src="images/…"`** 整体剔除（外链 `https://host/images/…` 不受影响，内容真图在 `attachments/` 相对路径或外链床）。每帖请求量 6~8 → 1~2。
+- 修复②（放宽限流）：concurrentRate 1/1500 → 2/1000。图片/正文/目录都是浏览类请求，站点对静态资源容忍度高（网页端浏览器 6 并发都没事）；搜索侧另有本地节流兜底风控，不受影响。
+- 附带事实：正文 img 的相对路径 `attachments/month_…/xxx.jpg` 由 Legado 按章节页 URL 自动补全成绝对地址；给图片单独豁免限流目前无通道（skipRateLimit 只在 App 内部逻辑可用，书源不可控），所以只能「减图 + 放宽」两手。
+- 验证：eval_js 复测带图帖（6139330：8图→1图、9631083：6图→1图，只剩 attachments 真图）；LT debug 全链路正文完好；LT/E 双端保存回读 diff=[]。
+
+### 17.14 270101 补坑：正文「只看楼主」与发现页删无效分区（K34）
+
+- 需求：用户要求正文只显示楼主（发帖人）内容、剔除回复楼层；发现页删除非书区分类（信息交流/休闲娱乐/体育/公告聊天/会员服务等）。
+- 只看楼主实现：楼主名优先取 **ruleContent JS 上下文的全局 `book.author`**（AnalyzeRule 绑定 book，跨章节共享 → 多页帖第 2+ 页也能正确识别楼主，不依赖本页首楼）；ruleContent 规则改 `SIS_content(java,book,result,baseUrl)`；取不到时用本页 **1# 楼（`/^1\s*楼/`）作者**兜底（只有第 1 页可靠）；作者名匹配两侧都经 SIS_ent+SIS_trim。过滤后无楼主楼层 → 输出「【本页无楼主内容】此页均为他人回复。」提示（**不回退显示回复**，用户明确不要回复）；楼层全部解析失败仍回原「未解析」提示。novel 帖（book.php 阅读页）本来单帖无回复，不受影响。
+- 发现页删分类：入口有两份——**顶层 exploreUrl JSON 数组（发现实际使用）+ jsLib 的 SIS_CATS（数据副本，无引用）**，删分类要两处同步删（分组头 `url:""` 项 + 其下版块项，按分组头 title 判断 skip）；注释里「N 分类 M 版块」计数同步改。
+- 调试坑：**eval_js 环境没有全局 book 绑定**（ruleContent 的 book 是 AnalyzeRule 注入的绑定），用 eval_js 测只看楼主会误报「无法识别楼主」；测法＝eval_js 顶层 `var book={author:'…'}` 模拟绑定，或直接 LT debug_source（debug 走真实 Book 流程有 book）。
+- 验证：LT debug 妻孝帖正文＝只剩「1楼 · 『紫曰』」（含图与附件信息），2~20 楼回复全剔除；exploreUrl 100→69 项（9 分类 60 版块）；LT/E 双端保存回读 diff=[]。
