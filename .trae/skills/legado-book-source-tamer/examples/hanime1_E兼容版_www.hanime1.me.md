@@ -123,3 +123,54 @@ rowUis = loginUi(loginUiStr)          // → GSON.fromJsonArray<RowUi>(json)
 - 关键词搜索、发现分页、分类、预告、时长筛选、非首集：两端搜索 59 条 / 41 集目录，正文输出带时效签名的 MP4 与 UA/Referer；媒体首字节 `206 video/mp4` + `ftyp` 校验通过。
 - 真实网页登录、收藏点赞及手机播放器长时间连续播放未代用户执行，须在客户端实测。
 - 新经验已追加至 [方法-URL模板与DNS选线](../references/方法-URL模板与DNS选线.md) §10（运行时选项损坏、旧线路残留、建连错误回调与静态工具误报）。
+
+## 六、v3.19 播放修复 + 书源内直登（2027-01-01）
+
+> 按用户要求参考开源客户端 [Han1meViewer](https://github.com/misaka10032w/Han1meViewer)：修复播放；登录改为书源直接登录（邮箱+密码），不再跳网页。示例 JSON 仍按同主键覆盖 `hanime1_E兼容版_www.hanime1.me.json`；主版 `🌸 hanime1`（`https://hanime1.me`）未改动。
+> 方法论已写入 [方法-站点改版data-src视频取址与源码级直登.md](../references/方法-站点改版data-src视频取址与源码级直登.md)
+
+### 6.1 播放修复（根因：站点改版）
+
+- 站点 2026-12 把播放地址从 `<source src>` 移到 **`<source data-src>`**（页面脚本 DOMContentLoaded 时再写回 src），`const source = '…'` 兜底也不存在 → 旧 `H1Pick` 选到 0 个 → 抛「未取得本集媒体地址」。
+- 改了三处：`H1Pick`（选取器 + `data-src||src` + `size` 缺失时用 URL `-(\d+)p\.` 推）、`H1CHAP` 单集守卫同步认 `data-src`、`<useweb>` 面板 JS 里再嵌一层转义的那处 `o.src[z]=at(ss[i],"src")` → `(data-src||src)`。
+- 媒体直链两形态均可用且实测 Range 返回 `ftypisom`：`vdownload.hembed.com/ID-720p.mp4?secure=…,exp`（可切 cdn77 备用）与新版 `vdownload-7.hembed.com/ID-720p.mp4?token=…&expires=…`（编号子域不受 `vdownload.hembed.com→cdn77` 替换影响）。
+- ★媒体请求不要带 dnsIp：把媒体主机解析成 CF IP 会得到 `error code: 1034` / `SSLHandshakeException`；Referer（watch 页或根域）与 UA 必须带。
+
+### 6.2 书源内直登（照 Han1meViewer 的 Retrofit 实现）
+
+- 上游 `HanimeBaseService.login()`：`POST /login` —— `@FormUrlEncoded` `_token`+`email`+`password`，头 `X-CSRF-TOKEN: _token`；`_token` 来自 `GET /login` 的 `input[name=_token]`；**成功后 `GET /login` 会返回 404**（已在登录态）。登录页有 h-captcha 组件，但该接口不校验验证码（错误凭据只回 200 登录页、无文案）。
+- 面板改动：新增 `账号（邮箱）`、`密码` 两个输入行；按钮改为 `登录` / `检查登录状态` / `退出登录` / `备用：网页验证/登录` / `打开账号页`（35 行 = 29 按钮 + 6 文本）。
+- `h18DoLogin(d,mail,pass)`：GET /login 取 `_token`（带 h18opts 的 dnsIp/代理）→ `JSON.parse(h18opts(20000).slice(1))` 加 `method/body/headers` POST /login → 响应仍含 `name="password"`+`name="_token"` 判失败 → 用 `h18probe(d)` 回首页看登录态（`#user-modal-dp-wrapper` / `#user-modal-trigger[href*="/user/"]` / 含 `/logout` 即已登录）。
+- ★已登录设备 `GET /login` 是 404（页面标题 `404 找不到頁面`）：旧版逻辑会报「未取到登录令牌」，v3.19 已识别并提示「当前已是登录状态，无需重复登录；换号请先点退出登录」。
+- 退出登录：取已登录首页 `<form action="…/logout" method="POST">` 的 `_token` → POST `/logout`（带 CSRF 头）→ `cookie.removeCookie('https://'+d)`（**单参**；两参 `removeCookie(url,key)` 在 Legado 不存在，LT 报「找不到方法 CookieStore.removeCookie(string,string)」、E 静默无效）→ `h18probe` 核对。
+
+### 6.3 验证
+
+- `node --check` jsLib/loginUrl 全过；UI 35 行、29 个 action 可编译；LT/E 双端 LAN 1122/1125 保存回读 29 字段 0 差异。
+- LT debug：搜索「催眠」59 条 → 详情（useweb）→ 目录 19 集 → 正文返回 `vdownload-7.hembed.com/2246-720p.mp4?token=…`；watch 407947 返回 `1497203185.rsc.cdn77.org/407947-720p.mp4?secure=…`；媒体 Range 实测 `ftypisom`。
+- E WS 1126：搜索 59 条、正文拿到 mp4、UI 行 35/29、`h18probe` 已登录、`h18DoLogin` 走已登录分支提示。
+- 假凭据 `h18DoLogin` 返回「登录失败：邮箱或密码不正确」，状态未脏写（登录态变量保持 未登录）。
+- 未做（需用户凭据）：正确账号直登、退出按钮真机点击、长时间播放。
+
+## 七、v3.20 登录失败修复（站点已强制 hCaptcha）
+
+> 用户实测「登录失败」→ 复查发现：**站点在 `POST /login` 服务端强制校验 hCaptcha**。纯接口直登（含 Han1meViewer 同样的 `_token+email+password` 请求）已无法通过。
+
+### 7.1 实锤
+
+- 不带 `h-captcha-response` → 登录页文本出现 **「請先勾選「我是人類」」**（登录页里 `div.h-captcha[data-sitekey=5959a57c-…]`，加载 `js.hcaptcha.com/1/api.js`）；
+- 带假 `h-captcha-response=dummy-token-abc` → **「驗證失敗，請確認您不是機器人。」**（服务端真的去 hCaptcha 验签）；
+- 因此不是凭据错、不是 419/CSRF，**无验证码字段/假 token 都过不去，程序化无法绕过**（token 一次性、2 分钟过期、绑定 sitekey+域名）。
+
+### 7.2 v3.20 改法
+
+- `h18DoLogin` 失败分支不再一律报「邮箱或密码不正确」：把响应去标签取文本，命中 `請先勾選|请先勾选|驗證失敗|验证失败` → 返回内部标记 `@CAPTCHA@`。
+- `h18login` 拿到 `@CAPTCHA@` → 调 **`h18captchaLogin`**：`java.startBrowserAwait('https://'+d+'/login','hanime1 登入：勾选「我是人類」后点登入')` 打开书源内置登录页（Legado 的 WebViewActivity 每次 `onPageFinished` 会 `CookieStore.setCookie(url, webviewCookie)`，登录后的 Cookie 自动回写书源网络栈），返回后 `h18probe` 自动核对登录态、写 `h1mail18`/清缓存，成功 Toast「登录成功」。
+- 面板 `备用：网页验证/登录` 改名 `人机验证登录（浏览器）`；`打开账号页` 保留；其余未变。
+- 注意：`startBrowserAwait` 只有 2/3 参可用（E 版没有 4 参 html 版），所以内置页无法预填账号密码，需在网页上再输入一次；**跨浏览器关闭（左上返回）会抛「验证结果为空」，已 catch 后照常做 `h18probe`**。
+
+### 7.3 验证
+
+- LT eval：`h18DoLogin('hanime1.me', 真账号, 真密码)` → `@CAPTCHA@`（修复前返回「登录失败：…」）。
+- 双端 1122/1125 保存 v3.20 回读 0 diff；`node --check` 通过；UI 35 行 / 29 按钮可编译。
+- 未做（需真人）：内置登录页勾选 hCaptcha 那一下与返回后的自动核对（用户点一次即可验证）。
