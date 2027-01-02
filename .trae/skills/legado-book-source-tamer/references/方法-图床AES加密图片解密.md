@@ -362,12 +362,111 @@ var s=String(im.attr('z-image-loader-url')||im.attr('data-image-zoom')||im.attr(
 - 书源：黑料网 hlwf6.com v3.3（LegadoTeam 版，双钩子 + 魔数双保险）
 - 成品备份：`/workspace/hlwf6/hlwf6_v33.json`、`hlwf6_v33_one.json`
 
+
+### media.lizdj009.com（荔枝短剧 liz04.com 图床，2026-10 实测）
+- 算法：`AES-128-CBC/NoPadding`，**key/iv 都是 32 位 hex 字符串 → 必须 hex 解码成 16 字节**（★与黑料网的「UTF-8 bytes 直接当 key」相反，是本文档第 7 条「两种语义都试」的第二个实例）
+- 密钥来源：**内联在任意 HTML 页**的 `window.__NUXT__.config.public` 里：`imageAesKeyHex` / `imageAesIvHex`（Nuxt3 runtimeConfig，全站固定；多图取样 PNG/JPEG/WebP 全部解开）
+- 本轮实测值：key=`ea19c21e85d768da4165f5964ab886b2`，iv=`f4d53ecbc273901e0d9cd7848233c702`
+- 密文特征：`Content-Type: application/octet-stream`，长度 16 整倍数（如 196736）；封面 URL `https://media.lizdj009.com/{uuid}` 无扩展名
+- 网页端解密：`/_nuxt/imageDecrypt.worker-*.js`（WebCrypto `AES-CBC`，`importKey('raw')` 前先 hex→bytes；带 `.bnc`/`.ceb` 后缀的另有固定 key 镜像解密 `RS="525202f9149e061d"`、`PS="wPK8CxWaOwPuVzgs"`——本站封面不用）
+- 图床接受任意查询参数（`?lzcv=3` 200 + 同长密文）→ ?v= 自愈可用
+- 书源：荔枝短剧 liz04.com **v1.5**（顶层 coverDecodeJs + 魔数双保险 + key 轮换自愈；v1.5 起 hex→bytes 改用「纯 JS hex→base64 + `java.base64DecodeToByteArray`」，修复 legado-E 版 `java.hexDecodeToByteArray` 调用抛异常导致封面全挂，见第九节）
+- 成品备份：`/workspace/temp/liz04/liz04_v13.json`；构建脚本 `build_v13.py` + 语法闸门 `check_v13.py`
+- ★同一站点的另一坑：**早期误判为 header.Accept 分流**（当时测到 text/html Accept 返回 2KB HTML）。复测两 Accept 都返回同一密文——「图片不显示」先做魔数探测，不要被 Accept/HTTP 状态码带偏。真正需要排查的三层缓存（Glide 密文缓存 / failUrl / BookHelp 落盘）见本文第四节。
+
 ### 套路对照表（持续积累）
 | 站点 | 算法 | key 藏法 | 备注 |
 |---|---|---|---|
 | 黑料网 pic.nsxxlj.cn | AES-128-CBC NoPadding | 字符码数组混淆（image.js） | 全局固定 key |
+| 荔枝短剧 media.lizdj009.com | AES-128-CBC NoPadding | **hex 字符串→hex 解码 16 字节**；key 内联在 HTML `window.__NUXT__.config.public`（imageAesKeyHex/imageAesIvHex） | 全局固定 key；?lzcv=N 可自愈 |
 | （待积累） | | | |
 
 ---
 
 *本方法论文档由黑料网书源实战沉淀，欢迎后续站点按第八节样本档案格式补充。*
+
+---
+
+## 九、Legado-E 版专属坑：`java.hexDecodeToByteArray` 调用抛异常（2026-10-28 荔枝短剧 v1.5 实锤）
+
+**症状指纹**：同一份 `coverDecodeJs` 在 LT 版（gedoor/LegadoTeam）封面正常，换到 **legado-E（Luoyacheng/legado-E）** 后**封面全部不显示**；搜索/详情/目录/正文/播放全部正常，只有封面挂。封面 URL 带 `?lzcv=3` 之类的防缓存参数、key/iv 现场复核也正确。
+
+**根因（E 版 App 内运行时探针实锤）**：E 版 JS 环境里 `typeof java.hexDecodeToByteArray === 'function'`（方法可见），但**一调用就抛异常**。`coverDecodeJs` 外层 try/catch 把异常吞掉返回 null → `ImageUtils.decode` 得 null → `OkHttpStreamFetcher.onStreamReady(null)` → 「封面二次解密失败」→ 所有封面不显示。
+
+**同环境可用性清单（E 版实测）**：
+- ✅ `java.base64DecodeToByteArray` / `java.strToBytes` / `java.bytesToStr` / `java.ajax` / `source.get` / `source.put`
+- ✅ `Packages.java.io.ByteArrayInputStream` / `ByteArrayOutputStream` / `new Packages.java.lang.String('...').getBytes()`
+- ✅ `Packages.javax.crypto.Cipher` / `spec.SecretKeySpec` / `spec.IvParameterSpec`（ClassShutter 不拦 javax.crypto）
+- ✅ `result.read(byte[])`（InputStream）、`baos.write(byte[],int,int)`、Java `byte[]` 下标访问、`.length`
+- ❌ `java.hexDecodeToByteArray(hex)` —— 方法存在但调用抛异常
+
+**修法**：hex→bytes 改为「纯 JS hex→base64 + `java.base64DecodeToByteArray`」，彻底不碰 hexDecodeToByteArray：
+
+```js
+function h2b(hex){
+  var C='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var i=0,L=hex.length,o='';
+  while(i<L){
+    var b1=parseInt(hex.substr(i,2),16); i+=2;
+    var b2=i<L?parseInt(hex.substr(i,2),16):-1; i+=2;
+    var b3=i<L?parseInt(hex.substr(i,2),16):-1; i+=2;
+    o+=C.charAt(b1>>2);
+    o+=C.charAt(((b1&3)<<4)|((b2<0?0:b2)>>4));
+    if(b2<0){o+='==';break;}
+    o+=C.charAt(((b2&15)<<2)|((b3<0?0:b3)>>6));
+    if(b3<0){o+='=';break;}
+    o+=C.charAt(b3&63);
+  }
+  return java.base64DecodeToByteArray(o);
+}
+```
+
+硬编码 key/iv 直接存 **base64 常量**（省一次转换、少一个出错点）：
+`java.base64DecodeToByteArray('6hnCHoXXaNpBZfWWSriGsg==')` / `('9NU+y8JzkB4NnNeEgjPHAg==')`（对应 liz04 的 key/iv hex）。
+
+**双版本回归**：LT 版用 `eval_js` 跑 AES 测试向量（`898a467c7764835e69ccadbbec4a3acc` → `legadocover12345`）通过；E 版用探针法解出真实封面 864×1152。
+
+**为什么静态 diff 找不到**：两版封面链路逐级源码一致（`BookCover.kt` 的 `sourceOriginOption` 4 个设置点 / `CoverImageView.load` / `ImageUtils.decode` 双钩子 / `OkHttpStreamFetcher` 解密分支 / `AnalyzeUrl.getGlideUrl` / `BaseSource.evalJS` 绑定 / `unwrapReturnValue`；E 仅少 `sourceApi`、`SharedJsScope`、`getLoginUiJs` 等 LT 扩展）。差异只在 **Rhino 运行时对 Kotlin 接口默认方法的调用**。⇒ 静态无差异时必须上真机运行时探针。
+
+---
+
+## 十、E 版运行时探针法：用 `ruleContent.imageDecode` + web 服务 `/image` 在真机执行任意解密 JS
+
+**适用**：无法在目标 App 内跑 `eval_js`（MCP 只连 LT 版），但目标 App 开了 web 服务；需要判定「某段解密 JS 在目标 App 到底能不能跑、炸在哪一步」。
+
+**E 版 web 服务真实可用接口**（源码 `app/src/main/java/io/legado/app/web/HttpServer.kt` 路由表）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/getBookSource?url=` | 读单源（**可用来回读用户 App 里实际导入的版本/字段**） |
+| GET | `/getBookSources` / `/getBookshelf` | 源列表 / 书架（书架 JSON 极大，注意超时） |
+| POST | `/saveBookSource` | **整体替换**（非 merge；未传字段会被清空） |
+| POST | `/saveBook` / `/deleteBook` / `/deleteBookSources` | 书增删（deleteBookSources 入参是 **BookSource 对象数组**，不是 URL 数组） |
+| GET | `/refreshToc` / `/getChapterList` / `/getBookContent` | 需书已在书架；可做整源集成实测（@js/目录/正文全链路） |
+| GET | `/image?url=<bookUrl>&path=<图片URL>&width=640` | 走 `ImageProvider.cacheImage → BookHelp.saveImage → ImageUtils.decode(isCover=false)` → **`ruleContent.imageDecode`** |
+| GET | `/cover?path=` | 走 `ImageLoader.loadBitmap`，**不带 sourceOriginOption → 永不解密**，不能验证 coverDecodeJs |
+
+> 注意：`/getSources`、`/saveSource(s)`、`/evalJs` 等路径在 E 版返回字面路由名（未实现）；LT 版写接口要 `x-legado-token`，E 版默认不校验。
+
+**探针四步**：
+1. `POST /saveBookSource` 一个临时探针源（`bookSourceUrl=https://xxx-probe.local`），`ruleContent.imageDecode` = 待测脚本。**不要动用户主源**。
+2. `POST /saveBook` 一本测试书（`origin`=探针源 URL，`bookUrl` 每次换新）。★**BookController 会缓存 bookSource，只有 bookUrl 变化才会重新查源**——测新脚本必须换新 bookUrl，否则跑的还是旧脚本。
+3. `GET /image?url=<测试书>&path=<真实密文URL>` → 返回 PNG；解析 IHDR 宽高判断结果。
+4. 清理：`POST /deleteBook` + `POST /deleteBookSources`（对象数组）。
+
+**分阶段探针技巧**：用 Python 生成「宽度 = stage 编号」的 1px 高 PNG（zlib+crc 手工拼），脚本每过一步设置 stage，catch 里 `return java.base64DecodeToByteArray(PNG[stage])` → 一次请求就能读出「执行到第几步炸」。默认兜底图要选一个不会与真实 stage 混淆的编号。
+
+**本次实测（荔枝短剧 v1.5）**：早期误以为 `imageDecode` 不生效——实为 BookController 缓存了旧 bookSource（同一 bookUrl 复测）＋ key/iv 的 base64 手抄错一位；换新 bookUrl + 程序生成 base64 后，硬编码 key 分支与自愈分支都解出真实封面（864×1152，837KB），证明「纯 JS h2b + base64Decode + javax.crypto」在 E 版全链路可用。
+
+**判定基线**：`/image` 对明文公网图正常返回（如百度 logo 202×66）；错误占位图为固定大图（实测 1408×1408，196062B）。用这两个基线可快速区分「通道坏」与「解密失败」。
+
+
+---
+
+## 附：.bnc 后缀图床的 AES-128-ECB 变体（2027-01-02 抖阴AV xi.imkrq.com 实测）
+
+- `.bnc` 图片不再是旧 CBC：站点 `/static/web/js/plugins/crypto-worker.js` 内 `i0.bnc_key` = `53_50_53_50_48_50_102_57_49_52_57_101_48_54_49_100` → **`525202f9149e061d`**（UTF-8 bytes 作 16B key）；
+  **AES-128-ECB / NoPadding + PKCS7 去填充**（末字节 1..16 且连续相同才剥）。
+- 同站旧 `.jpeg/.jpg` 仍是 CBC NoPadding：key `f5d965df75336270` / iv `97b60394abc2fbe1`。
+- `coverDecodeJs` 正确写法：先按文件头魔数判明文（JPEG/PNG/GIF/WEBP 直接返回）；再按 URL 后缀优先 ECB（.bnc）或 CBC；失败互换重试。
+- ★ 再次提醒 `typeof result.read === 'function'` 在 Java byte[] 上会抛 TypeError，必须 try/catch 包住，否则 hook 直接返回原密文/空白封面（见《方法-proxy类接口path必须相对路径与SPA逆向API域.md》）。

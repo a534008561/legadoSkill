@@ -341,3 +341,16 @@ else {
 - ★ 双通道：通道1 ajaxAll 并发(2秒)，预检失败 → 通道2 java.connect 串行兜底(每条6s超时，42条约15-20秒，实测3条1.2秒全ok)。任一可用即成功。
 - ★ 诊断变量：把 `mode/tested/best/err` 写入 `source.put('maSpeedDiag', ...)`，用户点按钮后可用 MCP eval_js 绑定任意书源 + cache 跨源读 `sourceVariable_<sourceUrl>` 的 maSpeedDiag 精确定位，不用让用户反复描述现象。
 - java.connect/ajaxAll 在订阅源面板 java=SourceLoginJsExtensions(继承JsExtensions) 理论可用，但**必须用真机面板实测**，普通 eval_js(书源绑定)成功 ≠ 订阅源面板成功。
+
+
+---
+
+## 附：p.a.c.k.e.r 字符串转义坑（2027-01-02 抖阴AV）
+
+- 用正则直接抠 `p` 字符串 + `replace(k[i])` 的自写 unpacker 会把 payload 里的 `\"` 转义原样留下，
+  解出的 `document.write("<script src=\"/av/detail-play?...")` 含 `\\"` → `eval` 报 SyntaxError（真机表现为 `no-src`/空内容）。
+- 正解：直接执行站点原始 packer 表达式拿回字符串，让 JS 引擎处理转义：
+  `var code = String(eval(scriptText.replace(/^\s*eval\s*/, '')));`
+- 收集 `document.write` 输出时用局部变量遮蔽更稳：
+  `var fakeDoc={write:function(h){out+=String(h);}}; var document=fakeDoc; eval(code);`
+  （用 `code.split('document').join('fakeDoc')` 遇到字符串内容含 "document" 会误伤。）
